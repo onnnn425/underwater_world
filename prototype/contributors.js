@@ -36,6 +36,7 @@ function showContributorTools(user) {
   const list = document.querySelector("#owned-list");
   const form = document.querySelector("#upload-form");
   const note = document.querySelector("#upload-feedback");
+  const uploadsLink = document.querySelector("#my-videos-link");
   const hasRole = user?.profile?.["cognito:groups"]?.includes("Admins") === true;
   const admin = hasRole && location.hash === "#admin";
   const current = () => panel.session === session;
@@ -45,6 +46,12 @@ function showContributorTools(user) {
   document.querySelector("#metadata-editor").close();
   document.querySelector("#review-dialog").close();
   document.body.classList.toggle("admin-view", admin);
+  uploadsLink.hidden = !user || admin;
+  uploadsLink.onclick = () => {
+    if (location.hash === "#admin") location.hash = "#top";
+    panel.open = true;
+    panel.scrollIntoView({block:"start"});
+  };
   document.querySelector("#admin-link").hidden = !hasRole;
   for (const id of ["admin-heading", "admin-filters", "admin-history", "admin-reports", "manage-categories"]) document.getElementById(id).hidden = !admin;
   document.querySelector("#history-items").replaceChildren();
@@ -70,6 +77,16 @@ function showContributorTools(user) {
   }
   const picker = form.elements.existingCategory;
   const custom = form.elements.newCategory;
+  const selectedClip = document.querySelector("#selected-clip");
+  selectedClip.textContent = "";
+  form.elements.clip.onchange = () => {
+    const clip = form.elements.clip.files[0];
+    selectedClip.textContent = clip
+      ? `Selected: ${clip.name} · ${clip.size < 1_000_000
+        ? Math.max(1, Math.round(clip.size / 1000)) + " KB"
+        : new Intl.NumberFormat("en", {maximumFractionDigits:1}).format(clip.size / 1_000_000) + " MB"}`
+      : "";
+  };
   function toggleCustom() {
     const active = picker.value === "new";
     document.querySelector("#new-category-label").hidden = !active;
@@ -256,6 +273,21 @@ function showContributorTools(user) {
   }
   document.querySelector("#refresh-reports").onclick = () => loadReports();
   olderReports.onclick = () => loadReports(true);
+  if (admin) {
+    document.querySelector("#review-shortcut").onclick = () => {
+      document.querySelector("#admin-query").value = "";
+      document.querySelector("#admin-owner").value = "";
+      document.querySelector("#admin-category").value = "";
+      const status = document.querySelector("#admin-status");
+      status.value = "PENDING_REVIEW";
+      renderList();
+      status.focus();
+    };
+    document.querySelector("#reports-shortcut").onclick = () => {
+      document.querySelector("#refresh-reports").focus();
+      loadReports();
+    };
+  }
   let historyCursor;
   async function historyPage(append) {
     const history = document.querySelector("#history-items");
@@ -347,6 +379,9 @@ function showContributorTools(user) {
       for (const video of videos) waitingUploads.delete(video.videoId);
       videos.push(...waitingUploads.values());
       cached = videos.sort((a,b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
+      if (admin) {
+        document.querySelector("#review-count").textContent = cached.filter(video => video.status === "PENDING_REVIEW").length;
+      }
       const snapshot = JSON.stringify(cached);
       if (snapshot !== lastResult) {
         lastResult = snapshot;
@@ -513,6 +548,7 @@ function showContributorTools(user) {
       if (!current()) return;
       if (videoId) waitingUploads.set(videoId, {videoId,title,status:"QUEUED",category,createdAt:new Date().toISOString()});
       form.reset();
+      selectedClip.textContent = "";
       toggleCustom();
       note.textContent = "Upload received. Follow the video’s progress below.";
       await refresh();

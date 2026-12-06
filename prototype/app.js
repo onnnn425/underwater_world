@@ -7,7 +7,7 @@ const fallbackVideos = [
 let videos = [...fallbackVideos];
 
 const architectureStages = {
-  source: { stage: "Stage 01 · Store", title: "Private source storage", description: "Original administrator footage is stored privately and is never exposed directly to website visitors.", service: "Amazon S3", location: "ap-southeast-5" },
+  source: { stage: "Stage 01 · Store", title: "Private source storage", description: "The original uploads are stored privately in Amazon S3. Visitors play the processed streams.", service: "Amazon S3", location: "ap-southeast-5" },
   convert: { stage: "Stage 02 · Transform", title: "Adaptive video conversion", description: "AWS Elemental MediaConvert creates separate 720p and 480p renditions so playback can adapt to the viewer’s connection.", service: "AWS Elemental MediaConvert", location: "ap-southeast-5" },
   output: { stage: "Stage 03 · Package", title: "HLS output storage", description: "The master playlist, rendition playlists and short video segments are stored in a separate private S3 bucket.", service: "Amazon S3", location: "ap-southeast-5" },
   deliver: { stage: "Stage 04 · Deliver", title: "Secure edge delivery", description: "Amazon CloudFront reads the private HLS objects through Origin Access Control and delivers them to viewers over HTTPS.", service: "Amazon CloudFront", location: "Global edge network" },
@@ -17,9 +17,8 @@ const architectureStages = {
 let category = "all";
 let query = "";
 let hls;
-let revealObserver;
 let statsTimer;
-let activeVideoIndex = null;
+let activeVideo;
 let activeStreamUrl = "";
 let streamState = "Loading";
 
@@ -77,13 +76,12 @@ function normaliseCatalogVideo(video) {
 function updateCatalogueHighlights() {
   const featured = videos.find((video) => video.streamKey === "clownFish") || videos[0];
   const featuredButton = document.querySelector("#featured-film");
-  document.querySelector("#live-film-count").textContent = String(videos.length);
-  document.querySelector("#hero-index").textContent = `01 / ${String(videos.length).padStart(2, "0")}`;
-  featuredButton.hidden = !featured;
+  featuredButton.closest(".featured-dive").hidden = !featured;
   if (!featured) return;
   const featuredIndex = videos.indexOf(featured);
   featuredButton.dataset.index = String(featuredIndex);
   featuredButton.setAttribute("aria-label", `Play featured film: ${featured.title}`);
+  document.querySelector("#featured-photo").src = featured.image;
   document.querySelector("#featured-title").textContent = featured.title;
   document.querySelector("#featured-meta").textContent = `${featured.category} · ${featured.duration}`;
 }
@@ -119,30 +117,6 @@ function loadFavourites() {
 
 const favourites = loadFavourites();
 
-function revealElements(elements) {
-  const items = [...elements];
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || !("IntersectionObserver" in window)) {
-    items.forEach((element) => element.classList.add("is-visible"));
-    return;
-  }
-  items.forEach((element) => revealObserver?.observe(element));
-}
-
-function setupRevealAnimations() {
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || !("IntersectionObserver" in window)) {
-    revealElements(document.querySelectorAll(".reveal"));
-    return;
-  }
-  revealObserver = new IntersectionObserver((entries, observer) => {
-    entries.forEach((entry) => {
-      if (!entry.isIntersecting) return;
-      entry.target.classList.add("is-visible");
-      observer.unobserve(entry.target);
-    });
-  }, { threshold: 0.12, rootMargin: "0px 0px -36px" });
-  revealElements(document.querySelectorAll(".reveal"));
-}
-
 function setTheme(theme, persist = true) {
   const dark = theme === "dark";
   document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -176,7 +150,7 @@ function renderVideos() {
   const shown = filteredVideos();
   favouritesCount.textContent = String(favourites.size);
   count.textContent = `${shown.length} ${shown.length === 1 ? "film" : "films"}`;
-  grid.innerHTML = shown.map((video, shownIndex) => {
+  grid.innerHTML = shown.map((video) => {
     const index = videos.indexOf(video);
     const available = Boolean(video.streamUrl || (video.streamKey && window.APP_CONFIG?.hlsStreams?.[video.streamKey]));
     const saved = favourites.has(video.streamKey);
@@ -186,28 +160,46 @@ function renderVideos() {
     const duration = escapeHtml(video.duration);
     const image = escapeHtml(safeHttpUrl(video.image));
     const openAttributes = available ? `data-index="${index}"` : "disabled aria-disabled=\"true\"";
-    const cardClass = available ? "video-card" : "video-card is-unavailable";
     const badge = available ? `<span class="duration">${duration}</span>` : `<span class="availability">Coming soon</span>`;
-    const action = available ? `Watch now <span aria-hidden="true">↗</span>` : "Not yet streaming";
-    return `<article class="${cardClass} reveal" style="--reveal-delay: ${Math.min(shownIndex, 5) * 80}ms"><div class="card-media"><button type="button" class="video-open" ${openAttributes}><img src="${image}" alt="${title}" loading="lazy" /><span class="card-number" aria-hidden="true">${String(index + 1).padStart(2, "0")}</span><span class="play" aria-hidden="true">▶</span>${badge}</button><button type="button" class="favourite-button${saved ? " saved" : ""}" data-favourite-index="${index}" aria-label="${saved ? "Remove" : "Add"} ${title} ${saved ? "from" : "to"} favourites" aria-pressed="${saved}"><span aria-hidden="true">${saved ? "♥" : "♡"}</span></button></div><div class="card-copy"><div class="card-label"><p>${categoryLabel}</p><span>${available ? "Streaming" : "Preview"}</span></div><h3>${title}</h3><p class="card-description">${description}</p><button type="button" class="text-link" ${openAttributes}>${action}</button></div></article>`;
+    const tags = [...new Set([video.species, video.habitat].filter(Boolean))];
+    const details = tags.map(tag => `<li>${escapeHtml(tag)}</li>`).join("");
+    return `<article class="video-card">
+      <div class="card-media">
+        <button type="button" class="video-open" ${openAttributes} aria-label="${available ? "Play" : "Unavailable:"} ${title}">
+          <img src="${image}" alt="" loading="lazy" width="640" height="360">
+          ${available ? '<span class="play" aria-hidden="true">▶</span>' : ""}${badge}
+        </button>
+        <button type="button" class="favourite-button${saved ? " saved" : ""}" data-favourite-index="${index}" aria-label="${saved ? "Remove" : "Add"} ${title} ${saved ? "from" : "to"} favourites" aria-pressed="${saved}"><span aria-hidden="true">${saved ? "♥" : "♡"}</span></button>
+      </div>
+      <div class="card-copy">
+        <p class="card-label">${categoryLabel}</p><h3>${title}</h3><p class="card-description">${description}</p>
+        ${details ? `<ul class="specimen-tags" aria-label="Species and habitat">${details}</ul>` : ""}
+      </div>
+    </article>`;
   }).join("");
-  empty.textContent = category === "favourites" ? "No favourites saved yet. Use the heart button on a film to build your watchlist." : "No videos match that search. Try another word or category.";
+  empty.textContent = category === "favourites" && !favourites.size
+    ? "No favourites saved yet. Use the heart button on a film to save it."
+    : "No videos match your search and filters.";
   empty.hidden = shown.length !== 0;
-  revealElements(grid.querySelectorAll(".reveal"));
+  renderFilterChips();
 }
 
 function persistFavourites() {
   try { localStorage.setItem("blue-current-favourites", JSON.stringify([...favourites])); } catch {}
 }
 
-function toggleFavourite(index) {
-  const video = videos[index];
+function toggleFavourite(video) {
   if (!video) return;
   if (favourites.has(video.streamKey)) favourites.delete(video.streamKey);
   else favourites.add(video.streamKey);
   persistFavourites();
   renderVideos();
-  if (activeVideoIndex === index) updateFavouriteButton(dialogFavourite, video);
+  if (!dialog.open) {
+    const index = videos.indexOf(video);
+    (grid.querySelector(`[data-favourite-index="${index}"]`) ||
+      document.querySelector(".favourites-filter")).focus({preventScroll:true});
+  }
+  if (activeVideo?.streamKey === video.streamKey) updateFavouriteButton(dialogFavourite, video);
 }
 
 function setStreamState(state) {
@@ -258,12 +250,12 @@ function startStats() {
 function openVideo(index) {
   const video = videos[index];
   if (!video) return;
-  activeVideoIndex = index;
-  document.querySelector("#dialog-media").style.backgroundImage = `linear-gradient(180deg, transparent 30%, rgba(2, 21, 34, .8)), url('${video.image}')`;
+  activeVideo = video;
   document.querySelector("#dialog-category").textContent = video.category;
   document.querySelector("#dialog-title").textContent = video.title;
   document.querySelector("#dialog-description").textContent = video.description;
   document.querySelector("#dialog-duration").textContent = video.duration;
+  document.querySelector("#streaming-details").open = false;
   const details = document.querySelector("#dialog-discovery");
   details.replaceChildren();
   for (const [name,label] of Object.entries(discoveryLabels)) {
@@ -284,7 +276,6 @@ function openVideo(index) {
   reportForm.reset();
   reportFeedback.textContent = "";
   reportButton.disabled = false;
-  dialogFavourite.dataset.favouriteIndex = String(index);
   updateFavouriteButton(dialogFavourite, video);
   player.poster = video.image;
   loadHlsStream(video);
@@ -360,6 +351,29 @@ function selectArchitectureStage(key) {
 
 document.querySelector("#search-input").addEventListener("input", (event) => { query = event.target.value.trim().toLowerCase(); renderVideos(); });
 const discoveryFilters = Array.from(document.querySelectorAll("#discovery-filters select"));
+function renderFilterChips() {
+  const active = discoveryFilters.filter(select => select.value);
+  const list = document.querySelector("#active-filters");
+  list.replaceChildren();
+  list.hidden = !active.length;
+  const badge = document.querySelector("#active-filter-count");
+  badge.textContent = String(active.length);
+  badge.hidden = !active.length;
+  for (const select of active) {
+    const label = select.selectedOptions[0].text;
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.textContent = label + " ×";
+    chip.setAttribute("aria-label", "Remove filter: " + label);
+    chip.onclick = () => {
+      select.value = "";
+      renderVideos();
+      if (list.hidden) document.querySelector("#discovery-panel summary").focus();
+      else list.querySelector("button").focus();
+    };
+    list.append(chip);
+  }
+}
 function syncDiscoveryFilters() {
   for (const select of discoveryFilters) {
     const selected = select.value;
@@ -456,12 +470,13 @@ qualityOptions.addEventListener("click", (event) => {
 document.addEventListener("click", (event) => {
   const favouriteTarget = event.target.closest("[data-favourite-index]");
   if (favouriteTarget) {
-    toggleFavourite(Number(favouriteTarget.dataset.favouriteIndex));
+    toggleFavourite(videos[Number(favouriteTarget.dataset.favouriteIndex)]);
     return;
   }
   const target = event.target.closest("[data-index]");
   if (target) openVideo(Number(target.dataset.index));
 });
+dialogFavourite.addEventListener("click", () => toggleFavourite(activeVideo));
 
 player.addEventListener("playing", () => setStreamState("Playing"));
 player.addEventListener("waiting", () => setStreamState("Buffering"));
@@ -478,7 +493,7 @@ function cleanupPlayer() {
   player.load();
   playerStatus.textContent = "";
   activeStreamUrl = "";
-  activeVideoIndex = null;
+  activeVideo = undefined;
   renderQualityOptions();
 }
 
@@ -490,7 +505,6 @@ dialog.addEventListener("click", (event) => { if (event.target === dialog) close
 dialog.addEventListener("close", cleanupPlayer);
 
 setTheme(document.documentElement.dataset.theme || "light", false);
-setupRevealAnimations();
 updateCatalogueHighlights();
 renderVideos();
 loadVideoCatalogue();

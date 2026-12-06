@@ -4,31 +4,38 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="description" content="A curated underwater video catalogue with AWS HLS streaming support." />
+    <meta name="description" content="Explore Blue Current's underwater field guide, with short films of reef life and marine habitats." />
     <title>Blue Current | Underwater World</title>
     <script>document.documentElement.classList.add("js");try{const saved=localStorage.getItem("blue-current-theme");document.documentElement.dataset.theme=saved||((window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches)?"dark":"light")}catch{document.documentElement.dataset.theme="light"}</script>
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
     <link rel="preconnect" href="https://d2du92h297hvfr.cloudfront.net" crossorigin />
-    <link rel="stylesheet" href="styles.css?v=20261206" />
+    <link rel="stylesheet" href="styles.css?v=marine1" />
   </head>
   <body>
+    <a class="skip-link" href="#discover">Skip to collection</a>
     <header class="site-header">
-      <a class="brand" href="#top" aria-label="Blue Current home"><span class="brand-mark" aria-hidden="true">BC</span><span>Blue Current<small>Underwater stories</small></span></a>
-      <div class="header-actions"><a id="admin-link" href="#admin" hidden>Admin</a><button class="theme-toggle" type="button" aria-label="Switch to dark theme" aria-pressed="false"><span class="theme-icon" aria-hidden="true">☾</span><span class="theme-label">Dark</span></button><button class="header-cta" id="account" type="button">Sign in / Register</button></div>
+      <a class="brand" href="#top" aria-label="Blue Current home"><span class="brand-mark" aria-hidden="true"><i></i><i></i></span><span>Blue Current</span></a>
+      <nav class="site-nav" aria-label="Main navigation"><a href="#discover">Collection</a><a href="#about">How it works</a></nav>
+      <div class="header-actions"><button type="button" id="my-videos-link" hidden>My videos</button><a id="admin-link" href="#admin" hidden>Admin</a><button class="theme-toggle" type="button" aria-label="Switch to dark theme" aria-pressed="false"><span class="theme-icon" aria-hidden="true">☾</span><span class="theme-label">Dark</span></button><button class="header-cta" id="account" type="button">Sign in / Register</button></div>
     </header>
 
     <p id="account-status" role="status" hidden></p><main id="top">
       <details id="my-videos" hidden>
-        <summary>My Videos</summary>
+        <summary>My videos</summary>
         <section id="admin-heading" hidden>
           <a href="#top">← Back to library</a>
           <h1>Video administration</h1>
+          <div class="admin-shortcuts">
+            <button type="button" id="review-shortcut">Awaiting review <span id="review-count"></span></button>
+            <button type="button" id="reports-shortcut">Open reports</button>
+          </div>
         </section>
+        <h2 class="upload-heading">Upload a video</h2>
         <form id="upload-form">
           <label>Video title <input name="title" maxlength="120" required></label>
           <label>Category <select name="existingCategory"><option value="">Uncategorised</option></select></label>
           <label id="new-category-label" hidden>New category <input name="newCategory" maxlength="60"></label>
-          <label>MP4 or MOV video (up to 100 MB) <input name="clip" type="file" accept=".mp4,.mov,video/mp4,video/quicktime" required></label>
+          <label class="upload-file">MP4 or MOV video (up to 100 MB) <input name="clip" type="file" accept=".mp4,.mov,video/mp4,video/quicktime" aria-describedby="selected-clip" required><span id="selected-clip"></span></label>
           <fieldset class="discovery-fields">
             <legend>Discovery details (optional)</legend>
             <label>Species <input name="species" maxlength="80"></label>
@@ -71,46 +78,50 @@
       </details>
       <section class="hero" aria-labelledby="hero-title">
         <div class="hero-content">
-          <p class="eyebrow"><span aria-hidden="true"></span> Curated underwater cinema</p>
-          <h1 id="hero-title">Stories from<br />the world <em>below.</em></h1>
-          <p class="hero-copy">A focused collection of reef life, open-ocean encounters and deep-sea worlds—streamed adaptively from the cloud.</p>
-          <div class="hero-actions"><a class="button button-primary" href="#discover">Browse the library <span aria-hidden="true">↓</span></a><span class="hero-status"><b aria-hidden="true"></b> HLS streaming online</span></div>
+          <p class="eyebrow">Underwater field guide</p>
+          <h1 id="hero-title">Life beneath<br />the <em>surface.</em></h1>
+          <p class="hero-copy">Explore short films of reef life and marine habitats. Find your next dive by species, habitat or location.</p>
+          <div class="hero-actions"><a class="button button-primary" href="#discover">Explore the collection <span aria-hidden="true">↓</span></a><a class="hero-secondary" href="#about">How it works</a></div>
         </div>
-        <button class="featured-film" id="featured-film" type="button" data-index="0" aria-label="Play featured film: Clownfish Among Anemones">
-          <span class="featured-kicker">Featured film</span>
-          <span class="featured-play" aria-hidden="true">▶</span>
-          <span class="featured-title" id="featured-title">Clownfish Among Anemones</span>
-          <span class="featured-meta" id="featured-meta">Coral reefs · 00:21</span>
-        </button>
-        <p class="hero-index" id="hero-index" aria-hidden="true">01 / 03</p>
+        <figure class="featured-dive">
+          <button class="featured-film" id="featured-film" type="button" data-index="0" aria-label="Play featured film: Clownfish Among Anemones">
+            <img id="featured-photo" src="https://d2du92h297hvfr.cloudfront.net/thumbnails/clown_fish/clown_fish_thumb.0000002.jpg" alt="" fetchpriority="high">
+            <span class="featured-play" aria-hidden="true">▶</span>
+          </button>
+          <figcaption><div><span class="eyebrow">Featured dive</span><strong id="featured-title">Clownfish Among Anemones</strong></div><span id="featured-meta">Coral reefs · 00:21</span></figcaption>
+        </figure>
       </section>
 
       <section class="catalogue" id="discover" aria-labelledby="discover-title">
-        <div class="section-heading reveal">
-          <div><p class="eyebrow">The collection</p><h2 id="discover-title">Dive into the archive.</h2></div>
-          <div class="section-summary"><p>Short, curated encounters with marine habitats and the life moving through them.</p><p id="results-count" aria-live="polite"></p></div>
+        <div class="section-heading">
+          <div><h2 id="discover-title">The collection</h2><p>Find an underwater film to watch.</p></div>
+          <p id="results-count" aria-live="polite"></p>
         </div>
-        <div class="controls reveal" style="--reveal-delay: 90ms">
-          <label class="search"><span>Search the archive</span><input id="search-input" type="search" placeholder="Animal, habitat or topic" /></label>
+        <div class="controls">
+          <label class="search"><span>Search the collection</span><input id="search-input" type="search" placeholder="Try clownfish, reef or Tioman" /></label>
           <div class="filters" role="group" aria-label="Filter videos by category">
             <button class="filter active" type="button" data-category="all" aria-pressed="true">All videos</button>
             <button class="filter" type="button" data-category="Coral reefs" aria-pressed="false">Coral reefs</button>
             <button class="filter" type="button" data-category="Fish" aria-pressed="false">Fish</button>
             <button class="filter favourites-filter" type="button" data-category="favourites" aria-pressed="false">Favourites <span id="favourites-count">0</span></button>
           </div>
-          <div class="discovery-fields" id="discovery-filters">
-            <label>Species <select data-field="species" data-all="All species"></select></label>
-            <label>Habitat <select data-field="habitat" data-all="All habitats"></select></label>
-            <label>Filming location <select data-field="filmingLocation" data-all="All locations"></select></label>
-          </div>
+          <details class="filter-panel" id="discovery-panel">
+            <summary>Species, habitat and location <span id="active-filter-count" hidden></span></summary>
+            <div class="discovery-fields" id="discovery-filters">
+              <label>Species <select data-field="species" data-all="All species"></select></label>
+              <label>Habitat <select data-field="habitat" data-all="All habitats"></select></label>
+              <label>Filming location <select data-field="filmingLocation" data-all="All locations"></select></label>
+            </div>
+          </details>
+          <div class="active-filters" id="active-filters" aria-label="Active discovery filters" hidden></div>
         </div>
         <div class="video-grid" id="video-grid"></div>
         <p class="empty-state" id="empty-state" hidden>No videos match that search. Try another word or category.</p>
       </section>
 
       <section class="about" id="about" aria-labelledby="about-title">
-        <div class="about-intro reveal"><p class="eyebrow">Behind the stream</p><h2 id="about-title">From source file<br />to every screen.</h2><p>Each film follows a private, adaptive delivery path designed for reliable playback across changing devices and network conditions.</p></div>
-        <div class="architecture reveal" style="--reveal-delay: 90ms" aria-label="Interactive AWS video delivery architecture">
+        <div class="about-intro"><h2 id="about-title">How it works</h2><p>Follow a video from upload to playback through the five stages of Blue Current’s AWS pipeline.</p></div>
+        <div class="architecture" aria-label="Interactive AWS video delivery architecture">
           <div class="architecture-flow" role="group" aria-label="Select an AWS streaming stage">
             <button class="architecture-node active" type="button" data-architecture="source" aria-pressed="true"><span>01 · Store</span><strong>S3 source</strong><small>Private</small></button><span class="flow-arrow" aria-hidden="true">→</span>
             <button class="architecture-node" type="button" data-architecture="convert" aria-pressed="false"><span>02 · Transform</span><strong>MediaConvert</strong><small>720p + 480p</small></button><span class="flow-arrow" aria-hidden="true">→</span>
@@ -121,15 +132,14 @@
           <div class="architecture-detail" aria-live="polite">
             <p id="architecture-stage">Stage 01 · Store</p>
             <h3 id="architecture-title">Private source storage</h3>
-            <p id="architecture-description">Original administrator footage is stored privately and is never exposed directly to website visitors.</p>
+            <p id="architecture-description">The original uploads are stored privately in Amazon S3. Visitors play the processed streams.</p>
             <p id="architecture-meta"><span>Service · Amazon S3</span><span>Location · ap-southeast-5</span></p>
           </div>
         </div>
-        <div class="proof-strip reveal"><p><span id="live-film-count">3</span> live HLS films</p><p><span>2</span> adaptive qualities</p><p><span>100%</span> private origin</p></div>
       </section>
     </main>
 
-    <footer><a class="brand footer-brand" href="#top"><span class="brand-mark" aria-hidden="true">BC</span><span>Blue Current<small>Underwater stories</small></span></a><p>FYP1 · AWS video-on-demand proof of concept</p><a href="#top">Back to surface ↑</a></footer>
+    <footer><a class="brand footer-brand" href="#top"><span class="brand-mark" aria-hidden="true"><i></i><i></i></span><span>Blue Current</span></a><p>Underwater World Video Web Page Development Using AWS · FYP2</p><a href="#top">Back to surface ↑</a></footer>
 
     <dialog id="metadata-editor" aria-labelledby="metadata-title">
       <form id="metadata-form">
@@ -162,29 +172,34 @@
     </dialog>
     <dialog id="review-dialog" aria-labelledby="review-title">
       <form method="dialog" class="editor-header"><button type="submit">Close review</button><h2 id="review-title">Review submission</h2></form>
-      <video id="review-video" controls playsinline preload="metadata" aria-label="Submission preview"></video>
+      <div class="review-layout"><video id="review-video" controls playsinline preload="metadata" aria-label="Submission preview"></video>
       <form id="review-form" class="editor-fields">
         <label>Reason for rejection <textarea name="reason" rows="3" maxlength="240"></textarea></label>
         <button type="submit" value="approve">Approve and publish</button>
         <button type="submit" value="reject">Reject submission</button>
         <p role="status" id="review-message"></p>
-      </form>
+      </form></div>
     </dialog>
     <dialog id="video-dialog" aria-labelledby="dialog-title" aria-describedby="dialog-description">
       <button class="dialog-close" type="button" aria-label="Close video details">×</button>
       <div class="dialog-media" id="dialog-media"><video id="hls-player" controls playsinline preload="metadata" aria-label="Selected underwater video"></video><p id="player-status" class="player-status" role="status" aria-live="polite"></p></div>
-      <section class="player-dashboard" aria-label="Playback controls and live streaming statistics">
+      <section class="player-dashboard" aria-label="Playback controls">
         <div class="quality-panel"><p>Stream quality</p><div class="quality-options" id="quality-options" role="group" aria-label="Choose stream quality"><button type="button" class="quality-option active" data-level="-1" aria-pressed="true">Auto</button></div></div>
+        <button class="dialog-favourite" id="dialog-favourite" type="button" aria-pressed="false">♡ Save favourite</button>
+      </section>
+      <div class="dialog-content">
+        <p class="eyebrow" id="dialog-category"></p><h2 id="dialog-title"></h2><p id="dialog-description"></p>
+        <dl id="dialog-discovery" hidden></dl>
+        <details id="streaming-details"><summary>Streaming details</summary>
         <dl class="stream-stats" aria-label="Current playback statistics">
           <div><dt>Stream state</dt><dd id="stat-state">Loading</dd></div>
           <div><dt>Resolution</dt><dd id="stat-resolution">—</dd></div>
           <div><dt>Bandwidth</dt><dd id="stat-bandwidth">—</dd></div>
           <div><dt>Buffered</dt><dd id="stat-buffer">0.0 s</dd></div>
           <div><dt>Delivery</dt><dd id="stat-delivery">CloudFront</dd></div>
+          <div><dt>Duration</dt><dd id="dialog-duration"></dd></div>
         </dl>
-      </section>
-      <div class="dialog-content"><div class="dialog-heading"><p class="eyebrow" id="dialog-category"></p><div class="dialog-badges"><button class="dialog-favourite" id="dialog-favourite" type="button" aria-pressed="false">♡ Save favourite</button><span class="live-badge"><b aria-hidden="true"></b> Adaptive stream</span></div></div><h2 id="dialog-title"></h2><p id="dialog-description"></p><dl><div><dt>Duration</dt><dd id="dialog-duration"></dd></div><div><dt>Format</dt><dd>HLS · 720p / 480p</dd></div><div><dt>Delivery</dt><dd>Amazon CloudFront</dd></div></dl>
-        <dl id="dialog-discovery" hidden></dl>
+        </details>
         <details id="report-video" hidden><summary>Report this video</summary>
           <form id="report-form" class="discovery-fields">
             <label>Reason <select name="reason" required>
@@ -197,11 +212,10 @@
             <p id="report-feedback" role="status"></p>
           </form>
         </details>
-        <p class="stream-note">Use Auto for adaptive playback, or choose a specific rendition for your streaming demonstration.</p>
       </div>
     </dialog>
     <script src="https://cdn.jsdelivr.net/npm/hls.js@1.6.13/dist/hls.min.js" integrity="sha384-z+tuLqMWl1/cPv7O+39RO0EURSNvorimpcCaMgeNwU+qFBx+AlUIl7jaAwg0cYil" crossorigin="anonymous"></script>
     <script src="config.js?v=20261206"></script>
-    <script src="vendor/oidc-client-ts.min.js"></script><script src="auth-config.js?v=246b7f3"></script><script src="contributors.js?v=mov1"></script><script src="auth.js?v=admin1"></script><script src="app.js?v=20261206b"></script>
+    <script src="vendor/oidc-client-ts.min.js"></script><script src="auth-config.js?v=246b7f3"></script><script src="contributors.js?v=marine1"></script><script src="auth.js?v=admin1"></script><script src="app.js?v=marine1"></script>
   </body>
 </html>
