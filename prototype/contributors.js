@@ -36,7 +36,6 @@ function showContributorTools(user) {
   const list = document.querySelector("#owned-list");
   const form = document.querySelector("#upload-form");
   const note = document.querySelector("#upload-feedback");
-  const uploadsLink = document.querySelector("#my-videos-link");
   const hasRole = user?.profile?.["cognito:groups"]?.includes("Admins") === true;
   const admin = hasRole && location.hash === "#admin";
   const current = () => panel.session === session;
@@ -46,12 +45,6 @@ function showContributorTools(user) {
   document.querySelector("#metadata-editor").close();
   document.querySelector("#review-dialog").close();
   document.body.classList.toggle("admin-view", admin);
-  uploadsLink.hidden = !user || admin;
-  uploadsLink.onclick = () => {
-    if (location.hash === "#admin") location.hash = "#top";
-    panel.open = true;
-    panel.scrollIntoView({block:"start"});
-  };
   document.querySelector("#admin-link").hidden = !hasRole;
   for (const id of ["admin-heading", "admin-filters", "admin-history", "admin-reports", "manage-categories"]) document.getElementById(id).hidden = !admin;
   document.querySelector("#history-items").replaceChildren();
