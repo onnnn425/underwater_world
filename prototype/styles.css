@@ -289,7 +289,32 @@ fieldset legend { font-weight: 650; padding-inline: .25rem; }
   .dialog-content dl { grid-template-columns: repeat(2,minmax(0,1fr)); }
   #video-dialog { width: calc(100% - .65rem); max-height: calc(100dvh - .65rem); }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes surface-in {
+    from { opacity: 0; transform: translateY(14px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes player-in {
+    from { opacity: 0; transform: translateY(8px) scale(.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  .hero-content { animation: surface-in 480ms ease-out both; }
+  .featured-dive { animation: surface-in 560ms 90ms ease-out both; }
+  #video-dialog[open] { animation: player-in 220ms ease-out both; }
+  .video-card { transition: transform 210ms ease, box-shadow 210ms ease, border-color 210ms ease; }
+  .featured-play,.play { transition: transform 200ms ease, background-color 200ms ease; }
+  .video-card:focus-within { border-color: var(--focus); }
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .video-card:hover { transform: translateY(-4px); box-shadow: var(--shadow); }
+  .featured-film:hover .featured-play,.video-open:hover:not(:disabled) .play {
+    background: #d0f3dc;
+    transform: scale(1.08);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *,*::before,*::after { transition-duration: .01ms !important; }
+  .featured-film:hover img,.video-open:hover img { transform: none; }
 }
