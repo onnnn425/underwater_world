@@ -151,22 +151,36 @@ function showContributorTools(user) {
   const reviewVideo = document.querySelector("#review-video");
   const reviewForm = document.querySelector("#review-form");
   const reviewMessage = document.querySelector("#review-message");
-  reviewDialog.onclose = () => {
+  function clearReviewVideo() {
+    reviewVideo.previewHls?.destroy();
+    reviewVideo.previewHls = null;
     reviewVideo.pause();
     reviewVideo.removeAttribute("src");
     reviewVideo.load();
-  };
+  }
+  reviewDialog.onclose = clearReviewVideo;
   reviewVideo.onerror = () => {
-    if (reviewDialog.open) reviewMessage.textContent = "The source preview could not play. Reopen the review to retry.";
+    if (reviewDialog.open) reviewMessage.textContent = "The preview could not play. Reopen the review to retry.";
   };
   async function openReview(video) {
     const path = "/" + encodeURIComponent(video.videoId);
-    const {url:preview} = await request(path + "/preview");
+    const {url:preview,type} = await request(path + "/preview");
     if (!current()) return;
     document.querySelector("#review-title").textContent = "Review " + video.title;
     reviewForm.reset();
     reviewMessage.textContent = "";
-    reviewVideo.src = preview;
+    clearReviewVideo();
+    if (type === "hls" && window.Hls?.isSupported()) {
+      const hls = new window.Hls();
+      reviewVideo.previewHls = hls;
+      hls.on(window.Hls.Events.ERROR, (_, error) => {
+        if (error.fatal) reviewMessage.textContent = "The preview could not play. Reopen the review to retry.";
+      });
+      hls.attachMedia(reviewVideo);
+      hls.loadSource(preview);
+    } else {
+      reviewVideo.src = preview;
+    }
     const buttons = Array.from(reviewForm.querySelectorAll("button"));
     buttons.forEach(button => { button.disabled = false; });
     reviewForm.onsubmit = async event => {
@@ -463,8 +477,9 @@ function showContributorTools(user) {
   form.onsubmit = async event => {
     event.preventDefault();
     const file = form.elements.clip.files[0];
-    if (!file || !/\.mp4$/i.test(file.name) || file.size < 16 || file.size > 100000000) {
-      note.textContent = "Choose an MP4 up to 100 MB."; return;
+    const format = file?.name.match(/\.(mp4|mov)$/i)?.[1].toLowerCase();
+    if (!format || file.size < 16 || file.size > 100000000) {
+      note.textContent = "Choose an MP4 or MOV up to 100 MB."; return;
     }
     const button = form.querySelector("button");
     button.disabled = true;
@@ -482,7 +497,7 @@ function showContributorTools(user) {
       const known = Array.from(document.querySelector("#known-categories").options, o => o.value);
       const category = known.find(name => name.toLowerCase() === entered.toLowerCase()) ?? entered;
       if (category.includes(",") || (picker.value === "new" && !category)) throw new Error("Enter one category name without commas.");
-      const {upload, uploadId} = await post({size:file.size, category});
+      const {upload, uploadId} = await post({size:file.size, category, format});
       const fields = new FormData();
       for (const [name, value] of Object.entries(upload.fields)) fields.append(name, value);
       fields.append("file", file);
@@ -494,7 +509,7 @@ function showContributorTools(user) {
       });
       meter.hidden = true;
       note.textContent = "Checking video…";
-      const {videoId} = await post({uploadId, category, ...readDiscovery(form)});
+      const {videoId} = await post({uploadId, category, format, ...readDiscovery(form)});
       if (!current()) return;
       if (videoId) waitingUploads.set(videoId, {videoId,title,status:"QUEUED",category,createdAt:new Date().toISOString()});
       form.reset();

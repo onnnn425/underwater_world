@@ -203,7 +203,9 @@ Resources:
               Resource: !Sub 'arn:aws:s3:::${VideoSource}/incoming/contributors/*'
             - Effect: Allow
               Action: s3:DeleteObject
-              Resource: !Sub 'arn:aws:s3:::${VideoSource}/incoming/*.mp4'
+              Resource:
+                - !Sub 'arn:aws:s3:::${VideoSource}/incoming/*.mp4'
+                - !Sub 'arn:aws:s3:::${VideoSource}/incoming/*.mov'
             - Effect: Allow
               Action: [dynamodb:PutItem, dynamodb:Query, dynamodb:UpdateItem]
               Resource: !GetAtt AdminActivity.Arn
@@ -224,6 +226,20 @@ Resources:
         table = boto3.resource('dynamodb').Table(os.environ['TABLE'])
         activity = boto3.resource('dynamodb').Table(os.environ['ACTIVITY'])
         discovery_fields = ('species', 'habitat', 'filmingLocation')
+        video_formats = {'mp4':'video/mp4', 'mov':'video/quicktime'}
+        max_upload_size = 100_000_000
+        def valid_video_header(data, size, extension):
+            if len(data) < 16:
+                return False
+            box_size = int.from_bytes(data[:4], 'big')
+            if data[4:8] == b'ftyp' and 16 <= box_size <= size and box_size % 4 == 0:
+                return (data[8:12] == b'qt  ') == (extension == 'mov')
+            # Older QuickTime sources can start with a movie atom instead of a file-type box.
+            if extension == 'mov' and data[4:8] in (b'moov', b'mdat', b'wide', b'free'):
+                if box_size == 1:
+                    return 16 <= int.from_bytes(data[8:16], 'big') <= size
+                return 8 <= box_size <= size
+            return False
         def discovery(data):
             values = {name: data.get(name, '') for name in discovery_fields}
             if any(not isinstance(value, str) or len(value) > 80 or (value and not value.isprintable())
@@ -290,8 +306,13 @@ Resources:
                 record = table.get_item(Key={'videoId':event['pathParameters']['id']},
                                         ConsistentRead=True).get('Item', {})
                 key = record.get('sourceKey', '')
-                if record.get('status') != 'PENDING_REVIEW' or not re.fullmatch(r'incoming/contributors/[^/]+/[^/]+\.mp4',key):
+                if record.get('status') != 'PENDING_REVIEW' or not re.fullmatch(r'incoming/contributors/[^/]+/[^/]+\.(?:mp4|mov)',key):
                     return reply(404, message='There is no pending video to preview.')
+                if key.endswith('.mov'):
+                    stream = record.get('streamUrl')
+                    if not stream:
+                        return reply(409, message='The playback preview is not ready.')
+                    return reply(200, url=stream, type='hls')
                 return reply(200, url=s3.generate_presigned_url('get_object',
                     Params={'Bucket':os.environ['SOURCE'],'Key':key}, ExpiresIn=300))
             if route == 'POST /admin/videos/{id}/review':
@@ -330,16 +351,16 @@ Resources:
             entry = dict(journal='videos',entry=now+'#'+context.aws_request_id,at=now,actor=claims['sub'],
                          action=route.split(' ')[0],videoId=(event.get('pathParameters') or {}).get('id',''),
                          outcome='Requested')
-            if entry['action']=='POST':
-                key = 'incoming/contributors/'+claims['sub']+'/'+str(body.get('uploadId'))+'.mp4'
-                entry['videoId'] = str(body.get('uploadId'))+'-'+hashlib.sha256(key.encode()).hexdigest()[:8]
             if entry['action']=='PATCH' and isinstance(body.get('previous'),list) and len(body['previous'])==2:
                 entry['fields'] = [name for name,old,new in zip(('description','categories'),body['previous'],
                     (body.get('description'),', '.join(str(x) for x in body.get('categories',[])) or 'Uncategorised')) if old!=new]
             activity.put_item(Item=entry)
             try:
                 result = manage(event, True)
-                entry['outcome'] = json.loads(result['body']).get('message','Accepted')
+                result_body = json.loads(result['body'])
+                entry['outcome'] = result_body.get('message','Accepted')
+                if entry['action'] == 'POST' and result_body.get('videoId'):
+                    entry['videoId'] = result_body['videoId']
                 return result
             except Exception:
                 entry['outcome'] = 'Operation could not be confirmed'
@@ -359,7 +380,7 @@ Resources:
                     page = table.scan(**options)
                     for video in page['Items']:
                         if video.get('status') == 'FAILED':
-                            video['failureHelp'] = 'Check that the MP4 plays on your device, then try a fresh upload.'
+                            video['failureHelp'] = 'Check that the video plays on your device, then try a fresh upload.'
                         videos.append(video)
                     if 'LastEvaluatedKey' not in page: break
                     options['ExclusiveStartKey'] = page['LastEvaluatedKey']
@@ -370,6 +391,10 @@ Resources:
                     return reply(400, message='Enter a title of 1–120 printable ASCII characters.')
                 if event['headers'].get('content-type','').startswith('application/json'):
                     params = json_object(event)
+                    extension = params.get('format', 'mp4')
+                    if not isinstance(extension, str) or extension not in video_formats:
+                        return reply(400,message='Choose an MP4 or MOV video.')
+                    content_type = video_formats[extension]
                     try:
                         details = discovery(params)
                     except ValueError as error:
@@ -382,13 +407,13 @@ Resources:
                     bucket = os.environ['SOURCE']
                     if token is None:
                         size = params.get('size')
-                        if type(size) is not int or not 16 <= size <= 100000000:
-                            return reply(400,message='Choose an MP4 up to 100 MB.')
+                        if type(size) is not int or not 16 <= size <= max_upload_size:
+                            return reply(400,message='Choose an MP4 or MOV up to 100 MB.')
                         token = str(uuid.uuid4())
                         staged = 'staging/contributors/' + user + '/' + token
                         upload = s3.generate_presigned_post(bucket, staged,
-                            Fields={'Content-Type':'video/mp4'},
-                            Conditions=[{'Content-Type':'video/mp4'}, ['content-length-range',size,size]],
+                            Fields={'Content-Type':content_type},
+                            Conditions=[{'Content-Type':content_type}, ['content-length-range',size,size]],
                             ExpiresIn=900)
                         return reply(200, uploadId=token, upload=upload)
                     if not isinstance(token,str) or not re.fullmatch(r'[a-f0-9-]{36}',token):
@@ -400,24 +425,32 @@ Resources:
                         if error.response['ResponseMetadata']['HTTPStatusCode'] in (403,404,416):
                             return reply(400,message='Upload missing or incomplete.')
                         raise
-                    if header['Body'].read()[4:8] != b'ftyp' or int(header['ContentRange'].split('/')[-1]) > 100000000:
+                    stream = header['Body']
+                    try:
+                        signature = stream.read()
+                    finally:
+                        stream.close()
+                    if header.get('ContentType') != content_type:
+                        return reply(400,message='The upload format does not match the selected file.')
+                    size = int(header['ContentRange'].rsplit('/',1)[-1])
+                    if size > max_upload_size or not valid_video_header(signature,size,extension):
                         s3.delete_object(Bucket=bucket,Key=staged)
-                        return reply(400,message='Choose a valid MP4 up to 100 MB.')
-                    source_key = prefix+token+'.mp4'
+                        return reply(400,message='Choose a valid MP4 or MOV up to 100 MB.')
+                    source_key = prefix+token+'.'+extension
                     s3.copy_object(Bucket=bucket,Key=source_key,
                         CopySource={'Bucket':bucket,'Key':staged},CopySourceIfMatch=header['ETag'],
                         MetadataDirective='REPLACE', Metadata={
                             'title':title,
                             'category64':base64.b64encode(category.encode()).decode(),
                             'discovery64':base64.b64encode(json.dumps(details, ensure_ascii=False).encode()).decode()
-                        }, ContentType='video/mp4')
+                        }, ContentType=content_type)
                     s3.delete_object(Bucket=bucket,Key=staged)
                     return reply(202,message='Upload received.',
                                  videoId=token+'-'+hashlib.sha256(source_key.encode()).hexdigest()[:8])
                 if not event.get('isBase64Encoded') or event['headers'].get('content-type') != 'video/mp4':
                     return reply(400, message='Choose an MP4 video.')
                 data = base64.b64decode(event['body'])
-                if len(data) > 4194304 or len(data) < 16 or data[4:8] != b'ftyp':
+                if len(data) > 4194304 or not valid_video_header(data,len(data),'mp4'):
                     return reply(400, message='Choose an MP4 file up to 4 MiB.')
                 stem = str(uuid.uuid4())
                 key = prefix + stem + '.mp4'
@@ -427,9 +460,9 @@ Resources:
             record = table.get_item(Key={'videoId':event['pathParameters']['id']},ConsistentRead=True).get('Item',{})
             key = record.get('sourceKey','')
             if admin:
-                if not key.startswith('incoming/') or not key.endswith('.mp4'):
-                    return reply(409,message='No managed MP4 source for this record.')
-            elif not key.startswith(prefix) or not re.fullmatch(r'[0-9a-f-]{36}\.mp4',key[len(prefix):]):
+                if not key.startswith('incoming/') or not key.lower().endswith(('.mp4','.mov')):
+                    return reply(409,message='No managed video source for this record.')
+            elif not key.startswith(prefix) or not re.fullmatch(r'[0-9a-f-]{36}\.(?:mp4|mov)',key[len(prefix):]):
                 return reply(404,message='Video not found.')
             if method == 'PATCH':
                 try:

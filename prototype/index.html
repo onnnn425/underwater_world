@@ -28,7 +28,7 @@
           <label>Video title <input name="title" maxlength="120" required></label>
           <label>Category <select name="existingCategory"><option value="">Uncategorised</option></select></label>
           <label id="new-category-label" hidden>New category <input name="newCategory" maxlength="60"></label>
-          <label>MP4 video (up to 100 MB) <input name="clip" type="file" accept=".mp4,video/mp4" required></label>
+          <label>MP4 or MOV video (up to 100 MB) <input name="clip" type="file" accept=".mp4,.mov,video/mp4,video/quicktime" required></label>
           <fieldset class="discovery-fields">
             <legend>Discovery details (optional)</legend>
             <label>Species <input name="species" maxlength="80"></label>
@@ -162,7 +162,7 @@
     </dialog>
     <dialog id="review-dialog" aria-labelledby="review-title">
       <form method="dialog" class="editor-header"><button type="submit">Close review</button><h2 id="review-title">Review submission</h2></form>
-      <video id="review-video" controls playsinline preload="metadata" aria-label="Private submission preview"></video>
+      <video id="review-video" controls playsinline preload="metadata" aria-label="Submission preview"></video>
       <form id="review-form" class="editor-fields">
         <label>Reason for rejection <textarea name="reason" rows="3" maxlength="240"></textarea></label>
         <button type="submit" value="approve">Approve and publish</button>
@@ -202,6 +202,6 @@
     </dialog>
     <script src="https://cdn.jsdelivr.net/npm/hls.js@1.6.13/dist/hls.min.js" integrity="sha384-z+tuLqMWl1/cPv7O+39RO0EURSNvorimpcCaMgeNwU+qFBx+AlUIl7jaAwg0cYil" crossorigin="anonymous"></script>
     <script src="config.js?v=20261206"></script>
-    <script src="vendor/oidc-client-ts.min.js"></script><script src="auth-config.js?v=246b7f3"></script><script src="contributors.js?v=20261206"></script><script src="auth.js?v=admin1"></script><script src="app.js?v=20261206b"></script>
+    <script src="vendor/oidc-client-ts.min.js"></script><script src="auth-config.js?v=246b7f3"></script><script src="contributors.js?v=mov1"></script><script src="auth.js?v=admin1"></script><script src="app.js?v=20261206b"></script>
   </body>
 </html>

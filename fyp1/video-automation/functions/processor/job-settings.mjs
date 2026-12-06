@@ -5,7 +5,7 @@ export function buildJobSettings({ sourceUri, hlsDestination, thumbnailDestinati
         AudioSelectors: {
           "Audio Selector 1": { DefaultSelection: "DEFAULT" }
         },
-        VideoSelector: {},
+        VideoSelector: { Rotate: "AUTO" },
         TimecodeSource: "ZEROBASED",
         FileInput: sourceUri
       }

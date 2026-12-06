@@ -64,7 +64,7 @@ export const handler = async (event) => {
   const key = normaliseKey(event?.detail?.object?.key);
   const etag = String(event?.detail?.object?.etag || event?.detail?.object?.eTag || "");
 
-  if (bucket !== process.env.SOURCE_BUCKET || !key.startsWith("incoming/") || extname(key).toLowerCase() !== ".mp4") {
+  if (bucket !== process.env.SOURCE_BUCKET || !key.startsWith("incoming/") || ![".mp4", ".mov"].includes(extname(key).toLowerCase())) {
     console.log(JSON.stringify({ action: "ignored", bucket, key }));
     return { ignored: true };
   }

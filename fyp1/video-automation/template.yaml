@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
-  Automated video catalogue pipeline — publishes private S3 MP4 uploads as HLS streams and removes generated assets when their source is deleted.
+  Automated video catalogue pipeline for private MP4 and MOV uploads, HLS delivery and source deletion cleanup.
 
 Metadata:
   AWSToolsMetrics:
@@ -19,7 +19,7 @@ Parameters:
   SourceBucketName:
     Type: String
     AllowedPattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
-    Description: Existing private S3 bucket receiving incoming MP4 files.
+    Description: Existing private S3 bucket receiving incoming MP4 and MOV files.
   OutputBucketName:
     Type: String
     AllowedPattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
@@ -338,9 +338,9 @@ Resources:
     DependsOn: ProcessorLogGroup
     Metadata:
       com.aws.cloudformation.Context:
-        why: validates incoming MP4 events, suppresses duplicates, creates PROCESSING record, submits one combined HLS + thumbnail job
+        why: validates incoming video events, suppresses duplicates, creates the processing record and submits a combined HLS and thumbnail job
         must:
-          - Ignore keys outside incoming/ and non-MP4 files
+          - Process only MP4 and MOV keys under incoming/
           - Idempotency key = source key + ETag state in catalogue
         mutable: change-with-constraints
     Properties:
@@ -433,9 +433,9 @@ Resources:
     DependsOn: CleanupLogGroup
     Metadata:
       com.aws.cloudformation.Context:
-        why: handles source MP4 deletions and removes the matching generated outputs and catalogue record
+        why: handles source video deletions and removes the matching generated outputs and catalogue record
         must:
-          - Ignore keys outside incoming/ and non-MP4 files
+          - Clean up only MP4 and MOV keys under incoming/
           - Ignore stale delete events when the source key has already been uploaded again
           - Derive the same video identity as the upload processor
         mutable: change-with-constraints
@@ -758,7 +758,7 @@ Outputs:
     Description: DynamoDB table holding catalogue and processing state.
     Value: !Ref VideosTable
   UploadLocation:
-    Description: S3 URI where new MP4 files trigger processing after EventBridge is enabled.
+    Description: S3 URI where new MP4 and MOV files trigger processing after EventBridge is enabled.
     Value: !Sub s3://${SourceBucketName}/incoming/
   ProcessorFunctionName:
     Description: Lambda function handling S3 upload events.
