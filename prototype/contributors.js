@@ -42,13 +42,13 @@ function showContributorTools(user) {
   const session = Symbol();
   panel.session = session;
   panel.ontoggle = null;
+  panel.disposeAdmin?.();
+  panel.disposeAdmin = null;
   document.querySelector("#metadata-editor").close();
-  document.querySelector("#review-dialog").close();
   document.body.classList.toggle("admin-view", admin);
   document.querySelector("#admin-link").hidden = !hasRole;
-  for (const id of ["admin-heading", "admin-filters", "admin-history", "admin-reports", "manage-categories"]) document.getElementById(id).hidden = !admin;
-  document.querySelector("#history-items").replaceChildren();
-  document.querySelector("#older-history").hidden = true;
+  for (const id of ["admin-filters", "manage-categories", "video-library-title"]) document.getElementById(id).hidden = !admin;
+  document.querySelector("#upload-box").open = !admin;
   document.querySelector(".owned-heading").textContent = admin ? "All videos" : "Your uploads";
   list.setAttribute("aria-label", admin ? "All videos" : "Your uploads");
   if (admin) panel.open = true;
@@ -157,153 +157,20 @@ function showContributorTools(user) {
   }
   const waitingUploads = new Map();
   let cached = [];
-  const reviewDialog = document.querySelector("#review-dialog");
-  const reviewVideo = document.querySelector("#review-video");
-  const reviewForm = document.querySelector("#review-form");
-  const reviewMessage = document.querySelector("#review-message");
-  function clearReviewVideo() {
-    reviewVideo.previewHls?.destroy();
-    reviewVideo.previewHls = null;
-    reviewVideo.pause();
-    reviewVideo.removeAttribute("src");
-    reviewVideo.load();
-  }
-  reviewDialog.onclose = clearReviewVideo;
-  reviewVideo.onerror = () => {
-    if (reviewDialog.open) reviewMessage.textContent = "The preview could not play. Reopen the review to retry.";
-  };
-  async function openReview(video) {
-    const path = "/" + encodeURIComponent(video.videoId);
-    const {url:preview,type} = await request(path + "/preview");
-    if (!current()) return;
-    document.querySelector("#review-title").textContent = "Review " + video.title;
-    reviewForm.reset();
-    reviewMessage.textContent = "";
-    clearReviewVideo();
-    if (type === "hls" && window.Hls?.isSupported()) {
-      const hls = new window.Hls();
-      reviewVideo.previewHls = hls;
-      hls.on(window.Hls.Events.ERROR, (_, error) => {
-        if (error.fatal) reviewMessage.textContent = "The preview could not play. Reopen the review to retry.";
-      });
-      hls.attachMedia(reviewVideo);
-      hls.loadSource(preview);
-    } else {
-      reviewVideo.src = preview;
-    }
-    const buttons = Array.from(reviewForm.querySelectorAll("button"));
-    buttons.forEach(button => { button.disabled = false; });
-    reviewForm.onsubmit = async event => {
-      event.preventDefault();
-      const decision = event.submitter?.value;
-      if (!decision) return;
-      const reason = reviewForm.elements.reason.value.trim();
-      if (decision === "reject" && !reason) {
-        reviewMessage.textContent = "Enter a reason for rejection.";
-        reviewForm.elements.reason.focus();
-        return;
-      }
-      buttons.forEach(button => { button.disabled = true; });
-      try {
-        await request(path + "/review", {method:"POST", headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({decision,reason})});
-        if (!current()) return;
-        reviewDialog.close();
-        note.textContent = decision === "approve" ? "Video approved and published." : "Submission rejected.";
-        await Promise.all([refresh(),loadVideoCatalogue()]);
-      } catch (error) { if (current()) reviewMessage.textContent = error.message; }
-      finally { buttons.forEach(button => { button.disabled = false; }); }
-    };
-    if (!reviewDialog.open) reviewDialog.showModal();
-  }
-
-  let reportCursor;
-  const reportItems = document.querySelector("#report-items");
-  const reportStatus = document.querySelector("#report-queue-status");
-  const olderReports = document.querySelector("#older-reports");
-  reportItems.replaceChildren();
-  reportStatus.textContent = "";
-  olderReports.hidden = true;
-  let reportsLoading = false;
-  async function loadReports(append = false) {
-    if (reportsLoading) return;
-    reportsLoading = true;
-    try {
-      const path = append ? "?after=" + encodeURIComponent(reportCursor) : "";
-      const page = await request(path, {}, api + "/admin/reports");
-      if (!current()) return;
-      if (!append) reportItems.replaceChildren();
-      for (const report of page.items) {
-        const item = document.createElement("li");
-        const details = document.createElement("p");
-        details.textContent = [report.title, reportReasons[report.reason], new Date(report.at).toLocaleString(),
-          "Video ID: " + report.videoId, report.resolvedAt ? "Resolved" : "Open"].join(" · ");
-        item.append(details);
-        if (!report.resolvedAt) {
-          const resolve = document.createElement("button");
-          resolve.type = "button";
-          resolve.textContent = "Mark resolved";
-          resolve.onclick = async () => {
-            resolve.disabled = true;
-            try {
-              await request("/" + encodeURIComponent(report.entry) + "/resolve", {method:"POST"}, api + "/admin/reports");
-              if (!current()) return;
-              details.textContent = details.textContent.replace(/Open$/, "Resolved");
-              resolve.remove();
-              reportStatus.textContent = "Report resolved.";
-            } catch (error) { if (current()) reportStatus.textContent = error.message; }
-            finally { resolve.disabled = false; }
-          };
-          item.append(resolve);
-        }
-        reportItems.append(item);
-      }
-      reportCursor = page.after;
-      olderReports.hidden = !reportCursor;
-      reportStatus.textContent = reportItems.children.length ? "" : "No content reports.";
-    } catch (error) { if (current()) reportStatus.textContent = error.message; }
-    finally { reportsLoading = false; }
-  }
-  document.querySelector("#refresh-reports").onclick = () => loadReports();
-  olderReports.onclick = () => loadReports(true);
-  if (admin) {
-    document.querySelector("#review-shortcut").onclick = () => {
-      document.querySelector("#admin-query").value = "";
-      document.querySelector("#admin-owner").value = "";
-      document.querySelector("#admin-category").value = "";
-      const status = document.querySelector("#admin-status");
-      status.value = "PENDING_REVIEW";
+  const workspace = admin ? setupAdminWorkspace({
+    request: (path,options,route) => request(path,options,route ? api + route : url),
+    current,
+    refresh,
+    inspectVideo(id) {
+      for (const field of ["admin-owner", "admin-category", "admin-status"]) document.getElementById(field).value = "";
+      const search = document.querySelector("#admin-query");
+      search.value = id;
       renderList();
-      status.focus();
-    };
-    document.querySelector("#reports-shortcut").onclick = () => {
-      document.querySelector("#refresh-reports").focus();
-      loadReports();
-    };
-  }
-  let historyCursor;
-  async function historyPage(append) {
-    const history = document.querySelector("#history-items");
-    const older = document.querySelector("#older-history");
-    try {
-      const path = append ? "?after=" + encodeURIComponent(historyCursor) : "";
-      const page = await request(path, {}, api + "/admin/activity");
-      if (!current()) return;
-      if (!append) history.replaceChildren();
-      for (const item of page.items) {
-        const li = document.createElement("li");
-        const verb = {POST:"Upload", PATCH:"Edit", DELETE:"Delete"}[item.action] || item.action;
-        li.textContent = [new Date(item.at).toLocaleString(), verb, item.videoId, item.fields?.join(", "), item.outcome, "Admin " + item.actor].filter(Boolean).join(" · ");
-        history.append(li);
-      }
-      if (!history.children.length) history.textContent = "No admin activity yet.";
-      historyCursor = page.after;
-      older.hidden = !historyCursor;
-    } catch (error) { if (current()) note.textContent = error.message; }
-  }
+      search.focus();
+    }
+  }) : null;
+  panel.disposeAdmin = workspace?.dispose;
   if (admin) {
-    document.querySelector("#refresh-history").onclick = () => historyPage(false);
-    document.querySelector("#older-history").onclick = () => historyPage(true);
     document.querySelector("#admin-query").oninput = renderList;
     for (const id of ["admin-status", "admin-owner", "admin-category"]) {
       document.getElementById(id).onchange = renderList;
@@ -372,9 +239,6 @@ function showContributorTools(user) {
       for (const video of videos) waitingUploads.delete(video.videoId);
       videos.push(...waitingUploads.values());
       cached = videos.sort((a,b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
-      if (admin) {
-        document.querySelector("#review-count").textContent = cached.filter(video => video.status === "PENDING_REVIEW").length;
-      }
       const snapshot = JSON.stringify(cached);
       if (snapshot !== lastResult) {
         lastResult = snapshot;
@@ -390,10 +254,16 @@ function showContributorTools(user) {
           const names = cached.flatMap(categoryNames);
           updateFilter("admin-category", "All categories", names);
           updateFilter("managed-category", "Select a category", names.filter(name => name !== "Uncategorised"));
+          workspace.update(cached);
         }
         renderList();
       }
-    } catch (e) { if (current()) note.textContent = e.message; }
+    } catch (e) {
+      if (current()) {
+        if (workspace) workspace.showNotice(e.message);
+        else note.textContent = e.message;
+      }
+    }
     if (current() && version === refreshVersion && panel.open && !panel.hidden) panel.refreshTimer = setTimeout(refresh, 8000);
   }
   function renderList() {
@@ -417,22 +287,26 @@ function showContributorTools(user) {
       status.dataset.state = video.status;
       status.textContent = uploadStates[video.status] || video.status;
       info.append(title, status);
-      const guidance = video.failureHelp || video.reviewReason || (video.status === "PENDING_REVIEW"
+      const guidance = !admin && (video.failureHelp || video.reviewReason || (video.status === "PENDING_REVIEW"
         ? "An administrator will review this video before it appears in the library."
-        : video.status === "FAILED" ? "Inspect the processing error or try uploading a new copy." : "");
+        : ""));
       if (guidance) {
         const help = document.createElement("p");
         help.textContent = guidance;
         info.append(help);
       }
       if (admin) {
+        const category = document.createElement("span");
+        category.className = "library-category";
+        category.textContent = video.category || "Uncategorised";
+        info.append(category);
         const details = document.createElement("details");
         const summary = document.createElement("summary");
         summary.textContent = "Video information";
         details.append(summary);
         const facts = document.createElement("dl");
         for (const [label, value] of Object.entries({
-          Uploader: video.owner, Category: video.category, Description: video.description,
+          Uploader: video.owner, Description: video.description,
           Species: video.species, Habitat: video.habitat, "Filming location":video.filmingLocation,
           Uploaded: video.createdAt && new Date(video.createdAt).toLocaleString(),
           Published: video.publishedAt && new Date(video.publishedAt).toLocaleString(),
@@ -474,12 +348,7 @@ function showContributorTools(user) {
         const review = document.createElement("button");
         review.type = "button";
         review.textContent = "Review video";
-        review.onclick = async () => {
-          review.disabled = true;
-          try { await openReview(video); }
-          catch (error) { if (current()) note.textContent = error.message; }
-          finally { review.disabled = false; }
-        };
+        review.onclick = () => workspace.review(video);
         actions.append(review);
       }
       if (["PUBLISHED", "FAILED", "PENDING_REVIEW", "REJECTED"].includes(video.status)) {
