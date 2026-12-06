@@ -5,7 +5,6 @@
  * Do not place AWS credentials or private bucket URLs in this file.
  */
 window.APP_CONFIG = {
-  mediaOrigin: "https://d2du92h297hvfr.cloudfront.net",
   contributorApiUrl: "https://yeqpkn3kgf.execute-api.ap-southeast-5.amazonaws.com",
   catalogApiUrl: "https://k3uzlczx6j.execute-api.ap-southeast-5.amazonaws.com/videos",
   hlsStreams: {

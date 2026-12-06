@@ -9,7 +9,7 @@
     <script>document.documentElement.classList.add("js");try{const saved=localStorage.getItem("blue-current-theme");document.documentElement.dataset.theme=saved||((window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches)?"dark":"light")}catch{document.documentElement.dataset.theme="light"}</script>
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
     <link rel="preconnect" href="https://d2du92h297hvfr.cloudfront.net" crossorigin />
-    <link rel="stylesheet" href="styles.css?v=admin1" />
+    <link rel="stylesheet" href="styles.css?v=marine2" />
   </head>
   <body>
     <a class="skip-link" href="#discover">Skip to collection</a>
@@ -21,55 +21,15 @@
     <p id="account-status" role="status" hidden></p><main id="top">
       <details id="my-videos" hidden>
         <summary>My videos</summary>
-        <div class="workspace-layout">
-        <aside id="admin-navigation" hidden>
-          <a href="#top" class="admin-exit">← Back to website</a>
-          <nav aria-label="Video administration">
-            <button type="button" data-admin-view="queue" aria-controls="admin-queue" aria-pressed="true">Review queue</button>
-            <button type="button" data-admin-view="library" aria-controls="video-library" aria-pressed="false">Video library</button>
-            <button type="button" data-admin-view="reports" aria-controls="admin-reports" aria-pressed="false">Reports</button>
-            <button type="button" data-admin-view="activity" aria-controls="admin-history" aria-pressed="false">Activity</button>
-          </nav>
-        </aside>
-        <div class="admin-content">
-        <p id="admin-notice" role="status" hidden></p>
-        <section id="admin-queue" aria-labelledby="queue-title" hidden>
-          <div class="admin-queue-layout">
-            <div>
-              <h1 id="queue-title" class="admin-title">Review queue</h1>
-              <div class="queue-controls">
-                <button type="button" id="pending-filter" aria-pressed="true">Awaiting review <span id="review-count">0</span></button>
-                <button type="button" id="failed-filter" aria-pressed="false">Processing failures <span id="failed-count">0</span></button>
-              </div>
-              <p id="queue-empty">Loading videos…</p>
-              <ul id="queue-list"></ul>
-            </div>
-            <section id="review-pane" class="review-pane" aria-labelledby="review-title">
-              <p id="review-empty">Select a submission to preview and review it.</p>
-              <div id="review-selection" hidden>
-                <div class="review-heading">
-                  <h2 id="review-title" tabindex="-1"></h2>
-                  <button type="button" id="close-review">Close preview</button>
-                </div>
-                <p id="review-state" class="owned-status"></p>
-                <p id="review-facts"></p>
-                <video id="review-video" controls playsinline preload="metadata" aria-label="Submission preview" hidden></video>
-                <form id="review-form" hidden>
-                  <label>Reason for rejection <textarea name="reason" rows="3" maxlength="240"></textarea></label>
-                  <div class="review-actions">
-                    <button type="submit" value="approve">Approve and publish</button>
-                    <button type="submit" value="reject">Reject submission</button>
-                  </div>
-                </form>
-                <p role="status" id="review-message"></p>
-              </div>
-            </section>
+        <section id="admin-heading" hidden>
+          <a href="#top">← Back to library</a>
+          <h1>Video administration</h1>
+          <div class="admin-shortcuts">
+            <button type="button" id="review-shortcut">Awaiting review <span id="review-count"></span></button>
+            <button type="button" id="reports-shortcut">Open reports</button>
           </div>
         </section>
-        <section id="video-library">
-        <h1 id="video-library-title" class="admin-title" hidden>Video library</h1>
-        <details id="upload-box" open>
-        <summary class="upload-heading">Upload a video</summary>
+        <h2 class="upload-heading">Upload a video</h2>
         <form id="upload-form">
           <label>Video title <input name="title" maxlength="120" required></label>
           <label>Category <select name="existingCategory"><option value="">Uncategorised</option></select></label>
@@ -87,7 +47,6 @@
           <progress id="upload-progress" max="100" aria-label="Video upload progress"></progress>
           <span id="upload-percent" aria-hidden="true"></span>
         </div>
-        </details>
         <p id="upload-feedback" role="status"></p>
         <details id="manage-categories" hidden>
           <summary>Manage categories</summary>
@@ -107,26 +66,14 @@
           <label>Status<select id="admin-status"><option value="">All statuses</option><option value="PUBLISHED">Published</option><option value="PROCESSING">Processing</option><option value="PENDING_REVIEW">Awaiting review</option><option value="REJECTED">Rejected</option><option value="FAILED">Processing failed</option></select></label>
         </div>
         <ul id="owned-list" aria-label="Your uploads"></ul>
-        </section>
         <section id="admin-reports" hidden>
-          <h1 class="admin-title">Reports</h1>
-          <div class="admin-toolbar">
-            <label>Report status <select id="report-filter"><option value="open">Open</option><option value="resolved">Resolved</option><option value="all">All reports</option></select></label>
-            <button type="button" id="refresh-reports">Refresh reports</button>
-          </div>
+          <h2>Content reports</h2>
+          <button type="button" id="refresh-reports">Show reports</button>
           <p id="report-queue-status" role="status"></p>
           <ul id="report-items"></ul>
           <button type="button" id="older-reports" hidden>Older reports</button>
         </section>
-        <section id="admin-history" hidden>
-          <h1 class="admin-title">Activity</h1>
-          <button type="button" id="refresh-history">Refresh activity</button>
-          <p id="history-status" role="status"></p>
-          <ol id="history-items"></ol>
-          <button type="button" id="older-history" hidden>Older activity</button>
-        </section>
-        </div>
-        </div>
+        <section id="admin-history" hidden><h2>Admin activity</h2><button type="button" id="refresh-history">Show recent activity</button><ol id="history-items"></ol><button type="button" id="older-history" hidden>Older activity</button></section>
       </details>
       <section class="hero" aria-labelledby="hero-title">
         <div class="hero-content">
@@ -222,6 +169,16 @@
         <div class="editor-actions"><button type="button" id="cancel-edit">Cancel</button><button type="submit">Save changes</button></div>
       </form>
     </dialog>
+    <dialog id="review-dialog" aria-labelledby="review-title">
+      <form method="dialog" class="editor-header"><button type="submit">Close review</button><h2 id="review-title">Review submission</h2></form>
+      <div class="review-layout"><video id="review-video" controls playsinline preload="metadata" aria-label="Submission preview"></video>
+      <form id="review-form" class="editor-fields">
+        <label>Reason for rejection <textarea name="reason" rows="3" maxlength="240"></textarea></label>
+        <button type="submit" value="approve">Approve and publish</button>
+        <button type="submit" value="reject">Reject submission</button>
+        <p role="status" id="review-message"></p>
+      </form></div>
+    </dialog>
     <dialog id="video-dialog" aria-labelledby="dialog-title" aria-describedby="dialog-description">
       <button class="dialog-close" type="button" aria-label="Close video details">×</button>
       <div class="dialog-media" id="dialog-media"><video id="hls-player" controls playsinline preload="metadata" aria-label="Selected underwater video"></video><p id="player-status" class="player-status" role="status" aria-live="polite"></p></div>
@@ -257,7 +214,7 @@
       </div>
     </dialog>
     <script src="https://cdn.jsdelivr.net/npm/hls.js@1.6.13/dist/hls.min.js" integrity="sha384-z+tuLqMWl1/cPv7O+39RO0EURSNvorimpcCaMgeNwU+qFBx+AlUIl7jaAwg0cYil" crossorigin="anonymous"></script>
-    <script src="config.js?v=workspace1"></script>
-    <script src="vendor/oidc-client-ts.min.js"></script><script src="auth-config.js?v=246b7f3"></script><script src="admin.js?v=workspace1"></script><script src="contributors.js?v=workspace1"></script><script src="auth.js?v=admin1"></script><script src="app.js?v=marine1"></script>
+    <script src="config.js?v=20261206"></script>
+    <script src="vendor/oidc-client-ts.min.js"></script><script src="auth-config.js?v=246b7f3"></script><script src="contributors.js?v=marine2"></script><script src="auth.js?v=admin1"></script><script src="app.js?v=marine1"></script>
   </body>
 </html>
