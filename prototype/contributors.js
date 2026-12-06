@@ -464,7 +464,7 @@ function showContributorTools(user) {
         watch.textContent = "Watch video";
         watch.onclick = async () => {
           watch.disabled = true;
-          try { await watchPublishedVideo(video.videoId); }
+          try { await watchPublishedVideo(video.videoId, watch, current); }
           catch (error) { if (current()) note.textContent = error.message; }
           finally { watch.disabled = false; }
         };

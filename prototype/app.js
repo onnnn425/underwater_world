@@ -19,6 +19,7 @@ let query = "";
 let hls;
 let statsTimer;
 let activeVideo;
+let videoOpener;
 let activeStreamUrl = "";
 let streamState = "Loading";
 
@@ -247,9 +248,10 @@ function startStats() {
   statsTimer = window.setInterval(refreshStats, 750);
 }
 
-function openVideo(index) {
+function openVideo(index, opener) {
   const video = videos[index];
   if (!video) return;
+  if (!dialog.open) videoOpener = opener;
   activeVideo = video;
   document.querySelector("#dialog-category").textContent = video.category;
   document.querySelector("#dialog-title").textContent = video.title;
@@ -282,12 +284,12 @@ function openVideo(index) {
   if (!dialog.open) dialog.showModal();
 }
 
-async function watchPublishedVideo(videoId) {
+async function watchPublishedVideo(videoId, opener, isCurrent) {
   await loadVideoCatalogue();
+  if (!isCurrent()) return;
   const index = videos.findIndex(video => video.videoId === videoId);
   if (index < 0) throw new Error("This video is not available in the public catalogue yet.");
-  if (document.body.classList.contains("admin-view")) location.hash = "discover";
-  openVideo(index);
+  openVideo(index, opener);
 }
 
 function loadHlsStream(video) {
@@ -474,7 +476,7 @@ document.addEventListener("click", (event) => {
     return;
   }
   const target = event.target.closest("[data-index]");
-  if (target) openVideo(Number(target.dataset.index));
+  if (target) openVideo(Number(target.dataset.index), target);
 });
 dialogFavourite.addEventListener("click", () => toggleFavourite(activeVideo));
 
@@ -495,6 +497,8 @@ function cleanupPlayer() {
   activeStreamUrl = "";
   activeVideo = undefined;
   renderQualityOptions();
+  if (videoOpener?.isConnected) videoOpener.focus({preventScroll:true});
+  videoOpener = undefined;
 }
 
 function closeDialog() { if (dialog.open) dialog.close(); }
