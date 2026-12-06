@@ -26,8 +26,8 @@ export const handler = async (event) => {
   const common = {
     TableName: process.env.VIDEOS_TABLE,
     Key: { videoId },
-    ConditionExpression: "mediaConvertJobId = :jobId",
-    ExpressionAttributeNames: { "#status": "status", "#duration": "duration" }
+    ConditionExpression: "mediaConvertJobId = :jobId AND #status = :processing",
+    ExpressionAttributeNames: { "#status": "status" }
   };
 
   try {
@@ -35,27 +35,32 @@ export const handler = async (event) => {
       const record = await documentClient.send(new GetCommand({
         TableName: process.env.VIDEOS_TABLE,
         Key: { videoId },
-        ProjectionExpression: "sourceStem"
+        ProjectionExpression: "sourceStem, sourceKey",
+        ConsistentRead: true
       }));
       const sourceStem = record.Item?.sourceStem;
+      if (!record.Item) return { stale: true, videoId };
       if (!sourceStem) throw new Error(`Catalogue record ${videoId} has no sourceStem`);
       const encodedStem = encodeURIComponent(sourceStem);
       const baseUrl = `https://${process.env.CLOUDFRONT_DOMAIN}`;
+      const pendingReview = record.Item.sourceKey?.startsWith("incoming/contributors/");
       await documentClient.send(new UpdateCommand({
         ...common,
-        UpdateExpression: "SET #status = :status, #duration = :duration, streamUrl = :streamUrl, image = :image, publishedAt = :publishedAt, updatedAt = :updatedAt REMOVE errorMessage",
+        ExpressionAttributeNames: { ...common.ExpressionAttributeNames, "#duration": "duration" },
+        UpdateExpression: `SET #status = :status, #duration = :duration, streamUrl = :streamUrl, image = :image, ${pendingReview ? "processedAt" : "publishedAt"} = :completedAt, updatedAt = :updatedAt REMOVE errorMessage`,
         ExpressionAttributeValues: {
           ":jobId": jobId,
-          ":status": "PUBLISHED",
+          ":processing": "PROCESSING",
+          ":status": pendingReview ? "PENDING_REVIEW" : "PUBLISHED",
           ":duration": formatDuration(longestOutputDuration(detail)),
           ":streamUrl": `${baseUrl}/hls/${videoId}/${encodedStem}.m3u8`,
           ":image": `${baseUrl}/thumbnails/${videoId}/${encodedStem}_thumb.0000000.jpg`,
-          ":publishedAt": new Date().toISOString(),
+          ":completedAt": new Date().toISOString(),
           ":updatedAt": new Date().toISOString()
         }
       }));
-      console.log(JSON.stringify({ action: "published", videoId, jobId }));
-      return { videoId, published: true };
+      console.log(JSON.stringify({ action: pendingReview ? "pending_review" : "published", videoId, jobId }));
+      return { videoId, published: !pendingReview };
     }
 
     await documentClient.send(new UpdateCommand({
@@ -63,6 +68,7 @@ export const handler = async (event) => {
       UpdateExpression: "SET #status = :status, errorMessage = :message, updatedAt = :updatedAt",
       ExpressionAttributeValues: {
         ":jobId": jobId,
+        ":processing": "PROCESSING",
         ":status": "FAILED",
         ":message": safeError(detail),
         ":updatedAt": new Date().toISOString()

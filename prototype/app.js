@@ -61,10 +61,12 @@ function normaliseCatalogVideo(video) {
   const image = safeHttpUrl(video.image);
   if (!streamKey || !streamUrl || !image) return null;
   return {
+    videoId: String(video.videoId || "").slice(0,120),
     title: String(video.title || "Untitled Video").slice(0, 120),
     category: String(video.category || "Uncategorised").slice(0, 500),
     duration: String(video.duration || "00:00").slice(0, 12),
     description: String(video.description || "").slice(0, 500),
+    ...Object.fromEntries(Object.keys(discoveryLabels).map(name => [name, String(video[name] || "").slice(0,80)])),
     tags: Array.isArray(video.tags) ? video.tags.map((tag) => String(tag).slice(0, 32)).slice(0, 12) : [],
     streamKey,
     streamUrl,
@@ -77,7 +79,8 @@ function updateCatalogueHighlights() {
   const featuredButton = document.querySelector("#featured-film");
   document.querySelector("#live-film-count").textContent = String(videos.length);
   document.querySelector("#hero-index").textContent = `01 / ${String(videos.length).padStart(2, "0")}`;
-  if (!featured || !featuredButton) return;
+  featuredButton.hidden = !featured;
+  if (!featured) return;
   const featuredIndex = videos.indexOf(featured);
   featuredButton.dataset.index = String(featuredIndex);
   featuredButton.setAttribute("aria-label", `Play featured film: ${featured.title}`);
@@ -92,10 +95,11 @@ async function loadVideoCatalogue() {
     const response = await fetch(catalogApiUrl, { headers: { accept: "application/json" }, cache: "no-store" });
     if (!response.ok) throw new Error(`Catalogue request failed with ${response.status}`);
     const payload = await response.json();
-    const publishedVideos = Array.isArray(payload?.videos) ? payload.videos.map(normaliseCatalogVideo).filter(Boolean) : [];
-    if (publishedVideos.length) {
+    if (Array.isArray(payload?.videos)) {
+      const publishedVideos = payload.videos.map(normaliseCatalogVideo).filter(Boolean);
       videos = publishedVideos;
       syncCategoryFilters();
+      syncDiscoveryFilters();
       updateCatalogueHighlights();
       renderVideos();
     }
@@ -152,8 +156,11 @@ function setTheme(theme, persist = true) {
 function filteredVideos() {
   return videos.filter((video) => {
     const matchesCategory = category === "all" || (category === "favourites" ? favourites.has(video.streamKey) : video.category.split(",").some(name => "cat:" + name.trim() === category));
-    const searchable = `${video.title} ${video.category} ${video.description} ${video.tags.join(" ")}`.toLowerCase();
-    return matchesCategory && searchable.includes(query);
+    const details = Object.keys(discoveryLabels).map(name => video[name] || "");
+    const searchable = [video.title, video.category, video.description, ...video.tags, ...details].join(" ").toLowerCase();
+    const matchesDiscovery = discoveryFilters.every(select =>
+      !select.value || (video[select.dataset.field] || "").toLowerCase() === select.value);
+    return matchesCategory && matchesDiscovery && searchable.includes(query);
   });
 }
 
@@ -257,11 +264,39 @@ function openVideo(index) {
   document.querySelector("#dialog-title").textContent = video.title;
   document.querySelector("#dialog-description").textContent = video.description;
   document.querySelector("#dialog-duration").textContent = video.duration;
+  const details = document.querySelector("#dialog-discovery");
+  details.replaceChildren();
+  for (const [name,label] of Object.entries(discoveryLabels)) {
+    if (!video[name]) continue;
+    const group = document.createElement("div");
+    const term = document.createElement("dt");
+    const value = document.createElement("dd");
+    term.textContent = label;
+    value.textContent = video[name];
+    group.append(term,value);
+    details.append(group);
+  }
+  details.hidden = !details.children.length;
+  reportPanel.open = false;
+  reportPanel.hidden = !video.videoId;
+  reportForm.dataset.videoId = video.videoId || "";
+  reportForm.requestMarker = null;
+  reportForm.reset();
+  reportFeedback.textContent = "";
+  reportButton.disabled = false;
   dialogFavourite.dataset.favouriteIndex = String(index);
   updateFavouriteButton(dialogFavourite, video);
   player.poster = video.image;
   loadHlsStream(video);
-  dialog.showModal();
+  if (!dialog.open) dialog.showModal();
+}
+
+async function watchPublishedVideo(videoId) {
+  await loadVideoCatalogue();
+  const index = videos.findIndex(video => video.videoId === videoId);
+  if (index < 0) throw new Error("This video is not available in the public catalogue yet.");
+  if (document.body.classList.contains("admin-view")) location.hash = "discover";
+  openVideo(index);
 }
 
 function loadHlsStream(video) {
@@ -324,6 +359,52 @@ function selectArchitectureStage(key) {
 }
 
 document.querySelector("#search-input").addEventListener("input", (event) => { query = event.target.value.trim().toLowerCase(); renderVideos(); });
+const discoveryFilters = Array.from(document.querySelectorAll("#discovery-filters select"));
+function syncDiscoveryFilters() {
+  for (const select of discoveryFilters) {
+    const selected = select.value;
+    const values = new Map();
+    for (const video of videos) {
+      const label = video[select.dataset.field];
+      if (label) values.set(label.toLowerCase(), label);
+    }
+    const options = [...values].sort((a,b) => a[1].localeCompare(b[1]));
+    select.replaceChildren(new Option(select.dataset.all,""), ...options.map(([value,label]) => new Option(label,value)));
+    if (values.has(selected)) select.value = selected;
+    select.disabled = !values.size;
+  }
+}
+discoveryFilters.forEach(select => select.addEventListener("change",renderVideos));
+syncDiscoveryFilters();
+
+const reportPanel = document.querySelector("#report-video");
+const reportForm = document.querySelector("#report-form");
+const reportButton = reportForm.querySelector("button");
+const reportFeedback = document.querySelector("#report-feedback");
+reportForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  const videoId = reportForm.dataset.videoId;
+  if (!videoId) return;
+  reportButton.disabled = true;
+  reportFeedback.textContent = "Sending report…";
+  const marker = Symbol();
+  reportForm.requestMarker = marker;
+  try {
+    const response = await fetch(window.APP_CONFIG.contributorApiUrl + "/reports", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({videoId, reason:reportForm.elements.reason.value})
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.message || "Could not send the report.");
+    if (reportForm.requestMarker !== marker) return;
+    reportForm.reset();
+    reportFeedback.textContent = data.message;
+  } catch (error) {
+    if (reportForm.requestMarker === marker) reportFeedback.textContent = error.message;
+  } finally {
+    if (reportForm.requestMarker === marker) reportButton.disabled = false;
+  }
+});
 function syncCategoryFilters() {
   const group = document.querySelector(".filters");
   const names = [...new Set(videos.flatMap(video => video.category.split(",").map(name => name.trim()).filter(Boolean)))].sort();

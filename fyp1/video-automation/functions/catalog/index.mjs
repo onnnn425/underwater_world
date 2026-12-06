@@ -13,7 +13,7 @@ export const handler = async () => {
       FilterExpression: "#status = :published",
       ExpressionAttributeNames: { "#status": "status", "#duration": "duration" },
       ExpressionAttributeValues: { ":published": "PUBLISHED" },
-      ProjectionExpression: "videoId, streamKey, title, category, description, tags, #duration, streamUrl, image, publishedAt",
+      ProjectionExpression: "videoId, streamKey, title, category, description, tags, #duration, streamUrl, image, publishedAt, species, habitat, filmingLocation",
       ExclusiveStartKey: exclusiveStartKey
     }));
     videos.push(...(page.Items || []));

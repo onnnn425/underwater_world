@@ -9,7 +9,7 @@
     <script>document.documentElement.classList.add("js");try{const saved=localStorage.getItem("blue-current-theme");document.documentElement.dataset.theme=saved||((window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches)?"dark":"light")}catch{document.documentElement.dataset.theme="light"}</script>
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
     <link rel="preconnect" href="https://d2du92h297hvfr.cloudfront.net" crossorigin />
-    <link rel="stylesheet" href="styles.css?v=admincats1" />
+    <link rel="stylesheet" href="styles.css?v=20261206" />
   </head>
   <body>
     <header class="site-header">
@@ -29,6 +29,12 @@
           <label>Category <select name="existingCategory"><option value="">Uncategorised</option></select></label>
           <label id="new-category-label" hidden>New category <input name="newCategory" maxlength="60"></label>
           <label>MP4 video (up to 100 MB) <input name="clip" type="file" accept=".mp4,video/mp4" required></label>
+          <fieldset class="discovery-fields">
+            <legend>Discovery details (optional)</legend>
+            <label>Species <input name="species" maxlength="80"></label>
+            <label>Habitat <input name="habitat" maxlength="80"></label>
+            <label>Filming location <input name="filmingLocation" maxlength="80"></label>
+          </fieldset>
           <button>Upload video</button>
         </form>
         <div id="upload-meter" hidden>
@@ -51,9 +57,16 @@
           <label>Search videos<input id="admin-query" type="search" placeholder="Title, video ID, uploader or category"></label>
           <label>Uploader<select id="admin-owner"></select></label>
           <label>Category<select id="admin-category"></select></label>
-          <label>Status<select id="admin-status"><option value="">All statuses</option><option>PUBLISHED</option><option>PROCESSING</option><option>FAILED</option></select></label>
+          <label>Status<select id="admin-status"><option value="">All statuses</option><option value="PUBLISHED">Published</option><option value="PROCESSING">Processing</option><option value="PENDING_REVIEW">Awaiting review</option><option value="REJECTED">Rejected</option><option value="FAILED">Processing failed</option></select></label>
         </div>
         <ul id="owned-list" aria-label="Your uploads"></ul>
+        <section id="admin-reports" hidden>
+          <h2>Content reports</h2>
+          <button type="button" id="refresh-reports">Show reports</button>
+          <p id="report-queue-status" role="status"></p>
+          <ul id="report-items"></ul>
+          <button type="button" id="older-reports" hidden>Older reports</button>
+        </section>
         <section id="admin-history" hidden><h2>Admin activity</h2><button type="button" id="refresh-history">Show recent activity</button><ol id="history-items"></ol><button type="button" id="older-history" hidden>Older activity</button></section>
       </details>
       <section class="hero" aria-labelledby="hero-title">
@@ -84,6 +97,11 @@
             <button class="filter" type="button" data-category="Coral reefs" aria-pressed="false">Coral reefs</button>
             <button class="filter" type="button" data-category="Fish" aria-pressed="false">Fish</button>
             <button class="filter favourites-filter" type="button" data-category="favourites" aria-pressed="false">Favourites <span id="favourites-count">0</span></button>
+          </div>
+          <div class="discovery-fields" id="discovery-filters">
+            <label>Species <select data-field="species" data-all="All species"></select></label>
+            <label>Habitat <select data-field="habitat" data-all="All habitats"></select></label>
+            <label>Filming location <select data-field="filmingLocation" data-all="All locations"></select></label>
           </div>
         </div>
         <div class="video-grid" id="video-grid"></div>
@@ -122,6 +140,12 @@
         <div class="editor-fields">
           <label class="description-label" for="edit-description">Description <span id="description-count"></span></label>
           <textarea id="edit-description" name="description" rows="4" maxlength="500" aria-describedby="description-count"></textarea>
+          <fieldset class="discovery-fields">
+            <legend>Discovery details (optional)</legend>
+            <label>Species <input name="species" maxlength="80"></label>
+            <label>Habitat <input name="habitat" maxlength="80"></label>
+            <label>Filming location <input name="filmingLocation" maxlength="80"></label>
+          </fieldset>
           <fieldset>
             <legend>Categories</legend>
             <datalist id="known-categories"></datalist>
@@ -134,6 +158,16 @@
           <p role="status" id="edit-message"></p>
         </div>
         <div class="editor-actions"><button type="button" id="cancel-edit">Cancel</button><button type="submit">Save changes</button></div>
+      </form>
+    </dialog>
+    <dialog id="review-dialog" aria-labelledby="review-title">
+      <form method="dialog" class="editor-header"><button type="submit">Close review</button><h2 id="review-title">Review submission</h2></form>
+      <video id="review-video" controls playsinline preload="metadata" aria-label="Private submission preview"></video>
+      <form id="review-form" class="editor-fields">
+        <label>Reason for rejection <textarea name="reason" rows="3" maxlength="240"></textarea></label>
+        <button type="submit" value="approve">Approve and publish</button>
+        <button type="submit" value="reject">Reject submission</button>
+        <p role="status" id="review-message"></p>
       </form>
     </dialog>
     <dialog id="video-dialog" aria-labelledby="dialog-title" aria-describedby="dialog-description">
@@ -149,10 +183,25 @@
           <div><dt>Delivery</dt><dd id="stat-delivery">CloudFront</dd></div>
         </dl>
       </section>
-      <div class="dialog-content"><div class="dialog-heading"><p class="eyebrow" id="dialog-category"></p><div class="dialog-badges"><button class="dialog-favourite" id="dialog-favourite" type="button" aria-pressed="false">♡ Save favourite</button><span class="live-badge"><b aria-hidden="true"></b> Adaptive stream</span></div></div><h2 id="dialog-title"></h2><p id="dialog-description"></p><dl><div><dt>Duration</dt><dd id="dialog-duration"></dd></div><div><dt>Format</dt><dd>HLS · 720p / 480p</dd></div><div><dt>Delivery</dt><dd>Amazon CloudFront</dd></div></dl><p class="stream-note">Use Auto for adaptive playback, or choose a specific rendition for your streaming demonstration.</p></div>
+      <div class="dialog-content"><div class="dialog-heading"><p class="eyebrow" id="dialog-category"></p><div class="dialog-badges"><button class="dialog-favourite" id="dialog-favourite" type="button" aria-pressed="false">♡ Save favourite</button><span class="live-badge"><b aria-hidden="true"></b> Adaptive stream</span></div></div><h2 id="dialog-title"></h2><p id="dialog-description"></p><dl><div><dt>Duration</dt><dd id="dialog-duration"></dd></div><div><dt>Format</dt><dd>HLS · 720p / 480p</dd></div><div><dt>Delivery</dt><dd>Amazon CloudFront</dd></div></dl>
+        <dl id="dialog-discovery" hidden></dl>
+        <details id="report-video" hidden><summary>Report this video</summary>
+          <form id="report-form" class="discovery-fields">
+            <label>Reason <select name="reason" required>
+              <option value="">Choose a reason</option>
+              <option value="species">Incorrect species label</option>
+              <option value="playback">Broken playback</option>
+              <option value="rights">Rights concern</option>
+            </select></label>
+            <button type="submit">Send report</button>
+            <p id="report-feedback" role="status"></p>
+          </form>
+        </details>
+        <p class="stream-note">Use Auto for adaptive playback, or choose a specific rendition for your streaming demonstration.</p>
+      </div>
     </dialog>
     <script src="https://cdn.jsdelivr.net/npm/hls.js@1.6.13/dist/hls.min.js" integrity="sha384-z+tuLqMWl1/cPv7O+39RO0EURSNvorimpcCaMgeNwU+qFBx+AlUIl7jaAwg0cYil" crossorigin="anonymous"></script>
-    <script src="config.js?v=20260825"></script>
-    <script src="vendor/oidc-client-ts.min.js"></script><script src="auth-config.js?v=246b7f3"></script><script src="contributors.js?v=admincats1"></script><script src="auth.js?v=admin1"></script><script src="app.js?v=category2"></script>
+    <script src="config.js?v=20261206"></script>
+    <script src="vendor/oidc-client-ts.min.js"></script><script src="auth-config.js?v=246b7f3"></script><script src="contributors.js?v=20261206"></script><script src="auth.js?v=admin1"></script><script src="app.js?v=20261206"></script>
   </body>
 </html>

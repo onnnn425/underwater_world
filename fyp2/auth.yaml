@@ -75,6 +75,10 @@ Resources:
   ContributorApi:
     Type: AWS::Serverless::HttpApi
     Properties:
+      RouteSettings:
+        'POST /reports':
+          ThrottlingBurstLimit: 5
+          ThrottlingRateLimit: 2
       CorsConfiguration:
         AllowOrigins: ['https://onnnn425.github.io', 'https://bluecurrentvideo.com']
         AllowMethods: [GET, POST, PATCH, DELETE, OPTIONS]
@@ -108,8 +112,80 @@ Resources:
             Auth:
               Authorizer: Contributor
               AuthorizationScopes: [openid]
+  PublicReports:
+    Type: AWS::Serverless::Function
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Lets visitors report published videos without collecting identities or free-text submissions.
+        must: [Allow only predefined reasons, and deduplicate each reason per video and day.]
+    Properties:
+      Runtime: python3.13
+      Handler: index.handler
+      Timeout: 5
+      Environment:
+        Variables:
+          TABLE: !Ref VideoTable
+          ACTIVITY: !Ref AdminActivity
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${VideoTable}'
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt AdminActivity.Arn
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [reports]
+      InlineCode: |
+        import json, os, re
+        from datetime import datetime, timezone
+        import boto3
+
+        dynamo = boto3.resource('dynamodb')
+        table = dynamo.Table(os.environ['TABLE'])
+        activity = dynamo.Table(os.environ['ACTIVITY'])
+        reasons = ('species', 'playback', 'rights')
+
+        def reply(code, message):
+            return {'statusCode':code, 'headers':{'cache-control':'no-store'},
+                    'body':json.dumps({'message':message})}
+
+        def handler(event, context):
+            body = event.get('body') or ''
+            if not isinstance(body, str) or len(body) > 512 or event.get('isBase64Encoded'):
+                return reply(400, 'Invalid report.')
+            try:
+                data = json.loads(body)
+            except ValueError:
+                return reply(400, 'Invalid report.')
+            if not isinstance(data, dict):
+                return reply(400, 'Invalid report.')
+            video_id, reason = data.get('videoId'), data.get('reason')
+            if not isinstance(video_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,120}',video_id) or reason not in reasons:
+                return reply(400, 'Select a published video and a report reason.')
+            video = table.get_item(Key={'videoId':video_id}, ConsistentRead=True,
+                ProjectionExpression='#s,title', ExpressionAttributeNames={'#s':'status'}).get('Item',{})
+            if video.get('status') != 'PUBLISHED':
+                return reply(404, 'This video is no longer available.')
+            now = datetime.now(timezone.utc)
+            try:
+                activity.put_item(Item={'journal':'reports','entry':f'{now.date()}_{reason}_{video_id}',
+                    'videoId':video_id,'title':video.get('title','Untitled video'),'reason':reason,'at':now.isoformat()},
+                    ConditionExpression='attribute_not_exists(entry)')
+            except activity.meta.client.exceptions.ConditionalCheckFailedException:
+                pass
+            return reply(202, 'Thanks. Your report was received.')
+      Events:
+        Report:
+          Type: HttpApi
+          Properties: {ApiId: !Ref ContributorApi, Path: /reports, Method: POST, Auth: {Authorizer: NONE}}
   ContributorVideos:
     Type: AWS::Serverless::Function
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Contributor lifecycle, discovery metadata and administration for the shared catalogue.
+        must: [Require the administrator group for moderation, previews and report management.]
     Properties:
       Runtime: python3.13
       Handler: index.handler
@@ -123,13 +199,13 @@ Resources:
       Policies:
         - Statement:
             - Effect: Allow
-              Action: [s3:PutObject, s3:DeleteObject]
+              Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
               Resource: !Sub 'arn:aws:s3:::${VideoSource}/incoming/contributors/*'
             - Effect: Allow
               Action: s3:DeleteObject
               Resource: !Sub 'arn:aws:s3:::${VideoSource}/incoming/*.mp4'
             - Effect: Allow
-              Action: [dynamodb:PutItem, dynamodb:Query]
+              Action: [dynamodb:PutItem, dynamodb:Query, dynamodb:UpdateItem]
               Resource: !GetAtt AdminActivity.Arn
             - Effect: Allow
               Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
@@ -147,6 +223,19 @@ Resources:
         s3 = boto3.client('s3', config=Config(signature_version='s3v4', s3={'addressing_style':'virtual'}))
         table = boto3.resource('dynamodb').Table(os.environ['TABLE'])
         activity = boto3.resource('dynamodb').Table(os.environ['ACTIVITY'])
+        discovery_fields = ('species', 'habitat', 'filmingLocation')
+        def discovery(data):
+            values = {name: data.get(name, '') for name in discovery_fields}
+            if any(not isinstance(value, str) or len(value) > 80 or (value and not value.isprintable())
+                   for value in values.values()):
+                raise ValueError('Use up to 80 printable characters in each discovery field.')
+            return {name: value.strip() for name, value in values.items()}
+        def json_object(event):
+            try:
+                data = json.loads(event.get('body') or '{}')
+            except (ValueError, TypeError):
+                return {}
+            return data if isinstance(data, dict) else {}
         def reply(code, **body):
             return {'statusCode': code, 'headers': {'cache-control':'no-store'}, 'body':json.dumps(body)}
         def handler(event, context):
@@ -160,6 +249,22 @@ Resources:
                 return reply(403, message='Administrator access required.')
             params = event.get('queryStringParameters') or {}
             cursor = params.get('after')
+            if route == 'GET /admin/reports':
+                options = dict(KeyConditionExpression='journal = :journal',
+                               ExpressionAttributeValues={':journal':'reports'}, Limit=50, ScanIndexForward=False)
+                if cursor:
+                    options['ExclusiveStartKey'] = {'journal':'reports','entry':cursor}
+                page = activity.query(**options)
+                return reply(200, items=page['Items'], after=page.get('LastEvaluatedKey',{}).get('entry'))
+            if route == 'POST /admin/reports/{id}/resolve':
+                try:
+                    activity.update_item(Key={'journal':'reports','entry':event['pathParameters']['id']},
+                        UpdateExpression='SET resolvedAt=:now, resolvedBy=:actor',
+                        ConditionExpression='attribute_exists(entry) AND attribute_not_exists(resolvedAt)',
+                        ExpressionAttributeValues={':now':datetime.now(timezone.utc).isoformat(), ':actor':claims['sub']})
+                except activity.meta.client.exceptions.ConditionalCheckFailedException:
+                    return reply(409, message='This report was already resolved or was removed.')
+                return reply(200, message='Report resolved.')
             if route == 'GET /admin/activity':
                 options = dict(KeyConditionExpression='journal = :journal',
                                ExpressionAttributeValues={':journal':'videos'}, Limit=50, ScanIndexForward=False)
@@ -173,14 +278,52 @@ Resources:
                 videos = []
                 for item in page['Items']:
                     video = {k:str(item[k]) for k in ('videoId','title','status','description','category','createdAt',
-                             'publishedAt','updatedAt','duration','errorMessage','mediaConvertJobId','streamUrl') if k in item}
+                             'publishedAt','updatedAt','duration','errorMessage','mediaConvertJobId','reviewReason',
+                             *discovery_fields) if k in item}
+                    if item.get('status') == 'PUBLISHED' and item.get('streamUrl'):
+                        video['streamUrl'] = item['streamUrl']
                     match = re.fullmatch(r'incoming/contributors/([^/]+)/[^/]+', item.get('sourceKey',''))
                     video['owner'] = match.group(1) if match else 'Uploader unknown'
                     videos.append(video)
                 return reply(200, videos=videos, after=page.get('LastEvaluatedKey',{}).get('videoId'))
+            if route == 'GET /admin/videos/{id}/preview':
+                record = table.get_item(Key={'videoId':event['pathParameters']['id']},
+                                        ConsistentRead=True).get('Item', {})
+                key = record.get('sourceKey', '')
+                if record.get('status') != 'PENDING_REVIEW' or not re.fullmatch(r'incoming/contributors/[^/]+/[^/]+\.mp4',key):
+                    return reply(404, message='There is no pending video to preview.')
+                return reply(200, url=s3.generate_presigned_url('get_object',
+                    Params={'Bucket':os.environ['SOURCE'],'Key':key}, ExpiresIn=300))
+            if route == 'POST /admin/videos/{id}/review':
+                payload = json_object(event)
+                decision = payload.get('decision')
+                if decision not in ('approve', 'reject'):
+                    return reply(400, message='Choose approve or reject.')
+                reason = payload.get('reason', '')
+                if decision == 'reject' and (not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 240 or not reason.isprintable()):
+                    return reply(400, message='Enter a reason for rejection of up to 240 characters.')
+                now = datetime.now(timezone.utc).isoformat()
+                values = {':pending':'PENDING_REVIEW', ':status':'PUBLISHED' if decision == 'approve' else 'REJECTED', ':now':now}
+                update = 'SET #s=:status, updatedAt=:now, reviewedAt=:now'
+                if decision == 'approve':
+                    update += ', publishedAt=:now REMOVE reviewReason'
+                else:
+                    update += ', reviewReason=:reason'
+                    values[':reason'] = reason.strip()
+                try:
+                    table.update_item(Key={'videoId':event['pathParameters']['id']},
+                        UpdateExpression=update, ConditionExpression='#s=:pending',
+                        ExpressionAttributeNames={'#s':'status'}, ExpressionAttributeValues=values)
+                except ClientError as error:
+                    if error.response['Error']['Code'] == 'ConditionalCheckFailedException':
+                        return reply(409, message='This video is no longer awaiting review.')
+                    raise
+                activity.put_item(Item=dict(journal='videos', entry=now+'#'+context.aws_request_id,
+                    at=now, actor=claims['sub'], action='REVIEW', videoId=event['pathParameters']['id'], outcome=decision))
+                return reply(200, message='Review saved.')
             if not admin:
                 return manage(event, False)
-            body = json.loads(event.get('body') or '{}')
+            body = json_object(event)
             if route == 'POST /admin/videos' and not body.get('uploadId'):
                 return manage(event, True)
             now = datetime.now(timezone.utc).isoformat()
@@ -209,12 +352,15 @@ Resources:
             method = event['requestContext']['http']['method']
             if method == 'GET':
                 options = dict(FilterExpression=Attr('sourceKey').begins_with(prefix),
-                               ProjectionExpression='videoId,title,#s,createdAt,category,description',
+                               ProjectionExpression='videoId,title,#s,createdAt,category,description,species,habitat,filmingLocation,reviewReason',
                                ExpressionAttributeNames={'#s':'status'})
                 videos = []
                 while True:
                     page = table.scan(**options)
-                    videos.extend(page['Items'])
+                    for video in page['Items']:
+                        if video.get('status') == 'FAILED':
+                            video['failureHelp'] = 'Check that the MP4 plays on your device, then try a fresh upload.'
+                        videos.append(video)
                     if 'LastEvaluatedKey' not in page: break
                     options['ExclusiveStartKey'] = page['LastEvaluatedKey']
                 return reply(200, videos=sorted(videos,key=lambda v:v.get('createdAt',''),reverse=True))
@@ -223,7 +369,11 @@ Resources:
                 if not (1 <= len(title) <= 120 and title.isascii() and title.isprintable()):
                     return reply(400, message='Enter a title of 1–120 printable ASCII characters.')
                 if event['headers'].get('content-type','').startswith('application/json'):
-                    params = json.loads(event.get('body') or '{}')
+                    params = json_object(event)
+                    try:
+                        details = discovery(params)
+                    except ValueError as error:
+                        return reply(400, message=str(error))
                     category = params.get('category','')
                     if not isinstance(category,str) or len(category)>60 or ',' in category or (category and not category.isprintable()):
                         return reply(400,message='Enter one category of up to 60 characters without commas.')
@@ -253,11 +403,17 @@ Resources:
                     if header['Body'].read()[4:8] != b'ftyp' or int(header['ContentRange'].split('/')[-1]) > 100000000:
                         s3.delete_object(Bucket=bucket,Key=staged)
                         return reply(400,message='Choose a valid MP4 up to 100 MB.')
-                    s3.copy_object(Bucket=bucket,Key=prefix+token+'.mp4',
+                    source_key = prefix+token+'.mp4'
+                    s3.copy_object(Bucket=bucket,Key=source_key,
                         CopySource={'Bucket':bucket,'Key':staged},CopySourceIfMatch=header['ETag'],
-                        MetadataDirective='REPLACE',Metadata={'title':title,'category64':base64.b64encode(category.encode()).decode()},ContentType='video/mp4')
+                        MetadataDirective='REPLACE', Metadata={
+                            'title':title,
+                            'category64':base64.b64encode(category.encode()).decode(),
+                            'discovery64':base64.b64encode(json.dumps(details, ensure_ascii=False).encode()).decode()
+                        }, ContentType='video/mp4')
                     s3.delete_object(Bucket=bucket,Key=staged)
-                    return reply(202,message='Upload received.')
+                    return reply(202,message='Upload received.',
+                                 videoId=token+'-'+hashlib.sha256(source_key.encode()).hexdigest()[:8])
                 if not event.get('isBase64Encoded') or event['headers'].get('content-type') != 'video/mp4':
                     return reply(400, message='Choose an MP4 video.')
                 data = base64.b64decode(event['body'])
@@ -289,29 +445,59 @@ Resources:
                 if not isinstance(names,list) or len(names)>8 or any(
                     not isinstance(n,str) or not 1<=len(n.strip())<=60 or ',' in n or not n.isprintable()
                     for n in names):
-                    return reply(400,message='Use up to eight category names of 1�60 characters without commas.')
+                    return reply(400,message='Use up to eight category names of 1–60 characters without commas.')
                 names = [n.strip() for n in names]
                 if len({n.casefold() for n in names}) != len(names):
                     return reply(400,message='Each category must be unique.')
                 if body.get('previous') != [record.get('description',''),record.get('category','Uncategorised')]:
                     return reply(409,message='This video changed. Reopen the editor to load the latest details.')
+                assignments = 'SET #d=:d,#c=:c'
+                conditions = 'sourceKey=:key AND (attribute_not_exists(#d) OR #d=:oldD) AND (attribute_not_exists(#c) OR #c=:oldC)'
+                attr_names = {'#d':'description','#c':'category'}
+                attr_values = {':key':key,':d':description.strip(),':c':', '.join(names) or 'Uncategorised',
+                               ':oldD':record.get('description',''),':oldC':record.get('category','Uncategorised')}
+                if 'discovery' in body:
+                    if not isinstance(body['discovery'], dict):
+                        return reply(400,message='Invalid discovery fields.')
+                    try:
+                        details = discovery(body['discovery'])
+                    except ValueError as error:
+                        return reply(400,message=str(error))
+                    old_details = {name: record.get(name, '') for name in discovery_fields}
+                    if body.get('previousDiscovery') != old_details:
+                        return reply(409,message='Discovery details changed. Reopen the editor.')
+                    for index, (name,value) in enumerate(details.items()):
+                        alias, new, old = '#field'+str(index), ':value'+str(index), ':old'+str(index)
+                        attr_names[alias] = name
+                        attr_values.update({new:value,old:old_details[name]})
+                        assignments += ','+alias+'='+new
+                        conditions += ' AND (attribute_not_exists('+alias+') OR '+alias+'='+old+')'
                 try:
                     table.update_item(Key={'videoId':record['videoId']},
-                        UpdateExpression='SET #d=:d,#c=:c',
-                        ConditionExpression='sourceKey=:key AND (attribute_not_exists(#d) OR #d=:oldD) AND (attribute_not_exists(#c) OR #c=:oldC)',
-                        ExpressionAttributeNames={'#d':'description','#c':'category'},
-                        ExpressionAttributeValues={':key':key,':d':description.strip(),':c':', '.join(names) or 'Uncategorised',
-                                                   ':oldD':record.get('description',''),':oldC':record.get('category','Uncategorised')})
+                        UpdateExpression=assignments, ConditionExpression=conditions,
+                        ExpressionAttributeNames=attr_names, ExpressionAttributeValues=attr_values)
                 except ClientError as error:
                     if error.response['Error']['Code']=='ConditionalCheckFailedException':
                         return reply(409,message='Video changed. Reopen the editor and try again.')
                     raise
                 return reply(200,message='Changes saved.')
-            if record.get('status') not in ('PUBLISHED','FAILED'):
+            if record.get('status') not in ('PUBLISHED','FAILED','PENDING_REVIEW','REJECTED'):
                 return reply(409,message='Wait until processing finishes before deleting.')
             s3.delete_object(Bucket=os.environ['SOURCE'],Key=key)
             return reply(202,message='Deletion requested.')
       Events:
+        AdminReports:
+          Type: HttpApi
+          Properties: {ApiId: !Ref ContributorApi, Path: '/admin/reports', Method: GET, Auth: {Authorizer: Contributor, AuthorizationScopes: [openid]}}
+        AdminResolveReport:
+          Type: HttpApi
+          Properties: {ApiId: !Ref ContributorApi, Path: '/admin/reports/{id}/resolve', Method: POST, Auth: {Authorizer: Contributor, AuthorizationScopes: [openid]}}
+        AdminPreview:
+          Type: HttpApi
+          Properties: {ApiId: !Ref ContributorApi, Path: '/admin/videos/{id}/preview', Method: GET, Auth: {Authorizer: Contributor, AuthorizationScopes: [openid]}}
+        AdminReview:
+          Type: HttpApi
+          Properties: {ApiId: !Ref ContributorApi, Path: '/admin/videos/{id}/review', Method: POST, Auth: {Authorizer: Contributor, AuthorizationScopes: [openid]}}
         AdminList:
           Type: HttpApi
           Properties: {ApiId: !Ref ContributorApi, Path: '/admin/videos', Method: GET, Auth: {Authorizer: Contributor, AuthorizationScopes: [openid]}}

@@ -33,6 +33,17 @@ function tagsFromMetadata(tags) {
     .slice(0, 12);
 }
 
+function discoveryFromMetadata(encoded) {
+  if (!encoded) return {};
+  try {
+    const fields = JSON.parse(Buffer.from(encoded, "base64").toString("utf8"));
+    return Object.fromEntries(["species", "habitat", "filmingLocation"]
+      .map(name => [name, safeText(fields[name], "", 80)]).filter(([, value]) => value));
+  } catch {
+    return {};
+  }
+}
+
 async function markFailed(videoId, message) {
   await documentClient.send(new UpdateCommand({
     TableName: process.env.VIDEOS_TABLE,
@@ -78,6 +89,7 @@ export const handler = async (event) => {
         title,
         category,
         description,
+        ...discoveryFromMetadata(metadata.discovery64),
         tags,
         duration: "Processing",
         status: "PROCESSING",

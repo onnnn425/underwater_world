@@ -1,3 +1,18 @@
+const discoveryLabels = {species:"Species", habitat:"Habitat", filmingLocation:"Filming location"};
+const reportReasons = {species:"Incorrect species label", playback:"Broken playback", rights:"Rights concern"};
+const uploadStates = {
+  QUEUED:"Waiting to process", PROCESSING:"Processing", PENDING_REVIEW:"Awaiting review",
+  PUBLISHED:"Ready to watch", FAILED:"Processing failed", REJECTED:"Rejected"
+};
+
+function discoveryValues(source) {
+  return Object.fromEntries(Object.keys(discoveryLabels).map(name => [name, source[name] ?? ""]));
+}
+
+function readDiscovery(form) {
+  return Object.fromEntries(Object.keys(discoveryLabels).map(name => [name,form.elements[name].value.trim()]));
+}
+
 function transferVideo(url, fields, reportProgress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -28,9 +43,10 @@ function showContributorTools(user) {
   panel.session = session;
   panel.ontoggle = null;
   document.querySelector("#metadata-editor").close();
+  document.querySelector("#review-dialog").close();
   document.body.classList.toggle("admin-view", admin);
   document.querySelector("#admin-link").hidden = !hasRole;
-  for (const id of ["admin-heading", "admin-filters", "admin-history", "manage-categories"]) document.getElementById(id).hidden = !admin;
+  for (const id of ["admin-heading", "admin-filters", "admin-history", "admin-reports", "manage-categories"]) document.getElementById(id).hidden = !admin;
   document.querySelector("#history-items").replaceChildren();
   document.querySelector("#older-history").hidden = true;
   document.querySelector(".owned-heading").textContent = admin ? "All videos" : "Your uploads";
@@ -41,7 +57,7 @@ function showContributorTools(user) {
   note.textContent = "";
   clearTimeout(panel.refreshTimer);
   if (!user) { document.querySelector("#metadata-editor").close(); panel.open = false; form.reset(); return; }
-  const api = "https://yeqpkn3kgf.execute-api.ap-southeast-5.amazonaws.com";
+  const api = window.APP_CONFIG.contributorApiUrl;
   const url = api + (admin ? "/admin/videos" : "/my-videos");
   async function request(path = "", options = {}, base = url) {
     const response = await fetch(base + path, {
@@ -70,8 +86,10 @@ function showContributorTools(user) {
     const message = document.querySelector("#edit-message");
     const save = form.querySelector("[type=submit]");
     const previous = [video.description ?? "", video.category ?? "Uncategorised"];
+    const previousDiscovery = discoveryValues(video);
     document.querySelector("#editing-video").textContent = video.title;
     form.elements.description.value = previous[0];
+    for (const [name,value] of Object.entries(previousDiscovery)) form.elements[name].value = value;
     const updateCount = () => {
       document.querySelector("#description-count").textContent = form.elements.description.value.length + " / 500";
     };
@@ -116,7 +134,7 @@ function showContributorTools(user) {
       try {
         await request("/" + encodeURIComponent(video.videoId), {
           method:"PATCH", headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({description:form.elements.description.value, previous,
+          body:JSON.stringify({description:form.elements.description.value, previous, previousDiscovery, discovery:readDiscovery(form),
             categories:Array.from(rows.querySelectorAll("input"), input => input.value.trim())})
         });
         dialog.close();
@@ -127,7 +145,103 @@ function showContributorTools(user) {
     };
     dialog.showModal();
   }
+  const waitingUploads = new Map();
   let cached = [];
+  const reviewDialog = document.querySelector("#review-dialog");
+  const reviewVideo = document.querySelector("#review-video");
+  const reviewForm = document.querySelector("#review-form");
+  const reviewMessage = document.querySelector("#review-message");
+  reviewDialog.onclose = () => {
+    reviewVideo.pause();
+    reviewVideo.removeAttribute("src");
+    reviewVideo.load();
+  };
+  reviewVideo.onerror = () => {
+    if (reviewDialog.open) reviewMessage.textContent = "The source preview could not play. Reopen the review to retry.";
+  };
+  async function openReview(video) {
+    const path = "/" + encodeURIComponent(video.videoId);
+    const {url:preview} = await request(path + "/preview");
+    if (!current()) return;
+    document.querySelector("#review-title").textContent = "Review " + video.title;
+    reviewForm.reset();
+    reviewMessage.textContent = "";
+    reviewVideo.src = preview;
+    const buttons = Array.from(reviewForm.querySelectorAll("button"));
+    buttons.forEach(button => { button.disabled = false; });
+    reviewForm.onsubmit = async event => {
+      event.preventDefault();
+      const decision = event.submitter?.value;
+      if (!decision) return;
+      const reason = reviewForm.elements.reason.value.trim();
+      if (decision === "reject" && !reason) {
+        reviewMessage.textContent = "Enter a reason for rejection.";
+        reviewForm.elements.reason.focus();
+        return;
+      }
+      buttons.forEach(button => { button.disabled = true; });
+      try {
+        await request(path + "/review", {method:"POST", headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({decision,reason})});
+        if (!current()) return;
+        reviewDialog.close();
+        note.textContent = decision === "approve" ? "Video approved and published." : "Submission rejected.";
+        await Promise.all([refresh(),loadVideoCatalogue()]);
+      } catch (error) { if (current()) reviewMessage.textContent = error.message; }
+      finally { buttons.forEach(button => { button.disabled = false; }); }
+    };
+    if (!reviewDialog.open) reviewDialog.showModal();
+  }
+
+  let reportCursor;
+  const reportItems = document.querySelector("#report-items");
+  const reportStatus = document.querySelector("#report-queue-status");
+  const olderReports = document.querySelector("#older-reports");
+  reportItems.replaceChildren();
+  reportStatus.textContent = "";
+  olderReports.hidden = true;
+  let reportsLoading = false;
+  async function loadReports(append = false) {
+    if (reportsLoading) return;
+    reportsLoading = true;
+    try {
+      const path = append ? "?after=" + encodeURIComponent(reportCursor) : "";
+      const page = await request(path, {}, api + "/admin/reports");
+      if (!current()) return;
+      if (!append) reportItems.replaceChildren();
+      for (const report of page.items) {
+        const item = document.createElement("li");
+        const details = document.createElement("p");
+        details.textContent = [report.title, reportReasons[report.reason], new Date(report.at).toLocaleString(),
+          "Video ID: " + report.videoId, report.resolvedAt ? "Resolved" : "Open"].join(" · ");
+        item.append(details);
+        if (!report.resolvedAt) {
+          const resolve = document.createElement("button");
+          resolve.type = "button";
+          resolve.textContent = "Mark resolved";
+          resolve.onclick = async () => {
+            resolve.disabled = true;
+            try {
+              await request("/" + encodeURIComponent(report.entry) + "/resolve", {method:"POST"}, api + "/admin/reports");
+              if (!current()) return;
+              details.textContent = details.textContent.replace(/Open$/, "Resolved");
+              resolve.remove();
+              reportStatus.textContent = "Report resolved.";
+            } catch (error) { if (current()) reportStatus.textContent = error.message; }
+            finally { resolve.disabled = false; }
+          };
+          item.append(resolve);
+        }
+        reportItems.append(item);
+      }
+      reportCursor = page.after;
+      olderReports.hidden = !reportCursor;
+      reportStatus.textContent = reportItems.children.length ? "" : "No content reports.";
+    } catch (error) { if (current()) reportStatus.textContent = error.message; }
+    finally { reportsLoading = false; }
+  }
+  document.querySelector("#refresh-reports").onclick = () => loadReports();
+  olderReports.onclick = () => loadReports(true);
   let historyCursor;
   async function historyPage(append) {
     const history = document.querySelector("#history-items");
@@ -216,6 +330,8 @@ function showContributorTools(user) {
         videos.push(...page.videos);
       }
       if (!current() || version !== refreshVersion || panel.hidden) return;
+      for (const video of videos) waitingUploads.delete(video.videoId);
+      videos.push(...waitingUploads.values());
       cached = videos.sort((a,b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
       const snapshot = JSON.stringify(cached);
       if (snapshot !== lastResult) {
@@ -246,7 +362,7 @@ function showContributorTools(user) {
     const videos = admin ? cached.filter(v => (!state || state === v.status) &&
       (!owner || owner === v.owner) &&
       (!category || (v.category || "Uncategorised").split(",").some(name => name.trim() === category)) &&
-      [v.title,v.videoId,v.owner,v.category].join(" ").toLowerCase().includes(search)) : cached;
+      [v.title,v.videoId,v.owner,v.category,v.species,v.habitat,v.filmingLocation].join(" ").toLowerCase().includes(search)) : cached;
     list.replaceChildren();
     if (!videos.length) list.textContent = cached.length ? "No matching videos." : "No videos yet.";
     for (const video of videos) {
@@ -257,8 +373,16 @@ function showContributorTools(user) {
       const status = document.createElement("span");
       status.className = "owned-status";
       status.dataset.state = video.status;
-      status.textContent = video.status.toLowerCase();
+      status.textContent = uploadStates[video.status] || video.status;
       info.append(title, status);
+      const guidance = video.failureHelp || video.reviewReason || (video.status === "PENDING_REVIEW"
+        ? "An administrator will review this video before it appears in the library."
+        : video.status === "FAILED" ? "Inspect the processing error or try uploading a new copy." : "");
+      if (guidance) {
+        const help = document.createElement("p");
+        help.textContent = guidance;
+        info.append(help);
+      }
       if (admin) {
         const details = document.createElement("details");
         const summary = document.createElement("summary");
@@ -267,6 +391,7 @@ function showContributorTools(user) {
         const facts = document.createElement("dl");
         for (const [label, value] of Object.entries({
           Uploader: video.owner, Category: video.category, Description: video.description,
+          Species: video.species, Habitat: video.habitat, "Filming location":video.filmingLocation,
           Uploaded: video.createdAt && new Date(video.createdAt).toLocaleString(),
           Published: video.publishedAt && new Date(video.publishedAt).toLocaleString(),
           Updated: video.updatedAt && new Date(video.updatedAt).toLocaleString(),
@@ -286,11 +411,36 @@ function showContributorTools(user) {
       const actions = document.createElement("div");
       actions.className = "owned-actions";
       row.append(info, actions);
+      if (video.status === "QUEUED") { list.append(row); continue; }
       const editButton = document.createElement("button");
       editButton.textContent = "Edit details";
       editButton.onclick = () => edit(video);
       actions.append(editButton);
-      if (["PUBLISHED", "FAILED"].includes(video.status)) {
+      if (video.status === "PUBLISHED") {
+        const watch = document.createElement("button");
+        watch.type = "button";
+        watch.textContent = "Watch video";
+        watch.onclick = async () => {
+          watch.disabled = true;
+          try { await watchPublishedVideo(video.videoId); }
+          catch (error) { if (current()) note.textContent = error.message; }
+          finally { watch.disabled = false; }
+        };
+        actions.append(watch);
+      }
+      if (admin && video.status === "PENDING_REVIEW") {
+        const review = document.createElement("button");
+        review.type = "button";
+        review.textContent = "Review video";
+        review.onclick = async () => {
+          review.disabled = true;
+          try { await openReview(video); }
+          catch (error) { if (current()) note.textContent = error.message; }
+          finally { review.disabled = false; }
+        };
+        actions.append(review);
+      }
+      if (["PUBLISHED", "FAILED", "PENDING_REVIEW", "REJECTED"].includes(video.status)) {
         const remove = document.createElement("button");
         remove.textContent = "Delete";
         remove.onclick = async () => {
@@ -298,7 +448,9 @@ function showContributorTools(user) {
           remove.disabled = true;
           try {
             await request("/" + encodeURIComponent(video.videoId), {method:"DELETE"});
+            if (!current()) return;
             note.textContent = "Deletion requested.";
+            await Promise.all([refresh(),loadVideoCatalogue()]);
           } catch (e) { note.textContent = e.message; remove.disabled = false; }
         };
         actions.append(remove);
@@ -323,7 +475,8 @@ function showContributorTools(user) {
     percent.textContent = "";
     note.textContent = "Preparing upload…";
     try {
-      const path = "?title=" + encodeURIComponent(form.elements.title.value.trim());
+      const title = form.elements.title.value.trim();
+      const path = "?title=" + encodeURIComponent(title);
       const post = data => request(path, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)});
       const entered = picker.value === "new" ? custom.value.trim() : picker.value.slice(4);
       const known = Array.from(document.querySelector("#known-categories").options, o => o.value);
@@ -341,10 +494,12 @@ function showContributorTools(user) {
       });
       meter.hidden = true;
       note.textContent = "Checking video…";
-      await post({uploadId, category});
+      const {videoId} = await post({uploadId, category, ...readDiscovery(form)});
+      if (!current()) return;
+      if (videoId) waitingUploads.set(videoId, {videoId,title,status:"QUEUED",category,createdAt:new Date().toISOString()});
       form.reset();
       toggleCustom();
-      note.textContent = "Upload received. Your video will appear here as processing starts.";
+      note.textContent = "Upload received. Follow the video’s progress below.";
       await refresh();
     } catch (e) { note.textContent = e.message; }
     finally { meter.hidden = true; button.disabled = false; }
