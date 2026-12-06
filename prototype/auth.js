@@ -24,17 +24,19 @@
     button.textContent = user ? "Sign out" : "Sign in / Register";
     announce(user ? "Signed in as " + user.profile.email : "");
   }
-  let onAdminPage = location.hash === "#admin";
+  let adminHash = adminPageHash();
   window.addEventListener("hashchange", () => {
-    const next = location.hash === "#admin";
-    if (next !== onAdminPage) { onAdminPage = next; render(); }
+    const next = adminPageHash();
+    if (next !== adminHash) { adminHash = next; render(); }
   });
   button.disabled = true;
   try {
     const query = new URLSearchParams(location.search);
     if (query.has("code") || query.has("error")) {
-      try { await manager.signinRedirectCallback(); }
-      finally { history.replaceState(null, "", home); }
+      try {
+        const signedIn = await manager.signinRedirectCallback();
+        adminHash = adminPageHash(signedIn?.state?.adminHash || "");
+      } finally { history.replaceState(null, "", home + adminHash); }
     }
     user = await manager.getUser();
     if (user?.expired) { await manager.removeUser(); user = null; }
@@ -58,7 +60,7 @@
         logout.search = new URLSearchParams({ client_id: clientId, logout_uri: home });
         location.assign(logout.href);
       } else {
-        await manager.signinRedirect();
+        await manager.signinRedirect({state:{adminHash:adminPageHash()}});
       }
     } catch {
       button.disabled = false;

@@ -64,6 +64,7 @@ Resources:
         must:
           - Retain records on stack deletion/replacement
           - API exposes PUBLISHED records only
+          - Keep both stream images so review notifications detect a state transition
         mutable: change-with-constraints
     Properties:
       BillingMode: PAY_PER_REQUEST
@@ -75,11 +76,120 @@ Resources:
           KeyType: HASH
       SSESpecification:
         SSEEnabled: true
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
       Tags:
         - Key: Project
           Value: FYP1
         - Key: Component
           Value: VideoAutomation
+
+  ReviewNotifications:
+    Type: AWS::SNS::Topic
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: sends internal review notices to confirmed admin email subscribers
+        must: [Do not include signed preview URLs or source storage keys in messages.]
+    Properties:
+      TopicName: !Sub '${AWS::StackName}-reviews'
+      DisplayName: Blue Current reviews
+
+  ReviewNotifierLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-review-notifier'
+      RetentionInDays: 14
+
+  ReviewNotifierRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: reads the catalogue stream and publishes notices to the review topic only
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ReviewNotifications
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:DescribeStream, dynamodb:GetRecords, dynamodb:GetShardIterator, dynamodb:ListStreams]
+                Resource: !GetAtt VideosTable.StreamArn
+              - Effect: Allow
+                Action: sns:Publish
+                Resource: !Ref ReviewNotifications
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt AutomationDeadLetterQueue.Arn
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt ReviewNotifierLogs.Arn
+
+  ReviewNotifier:
+    Type: AWS::Lambda::Function
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: notifies an administrator after a contributor upload first enters the review queue
+        must: [Do not send notifications for metadata edits or repeated finalizer events.]
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-review-notifier'
+      Runtime: python3.13
+      Handler: index.handler
+      Role: !GetAtt ReviewNotifierRole.Arn
+      Timeout: 15
+      Environment:
+        Variables:
+          REVIEW_TOPIC: !Ref ReviewNotifications
+          REVIEW_URL: 'https://bluecurrentvideo.com/#admin/review/'
+      Code:
+        ZipFile: |
+          import json
+          import os
+          import re
+          import boto3
+
+          sns = boto3.client("sns")
+
+          def handler(event, context):
+              for record in event["Records"]:
+                  change = record.get("dynamodb", {})
+                  before, after = change.get("OldImage", {}), change.get("NewImage", {})
+                  if before.get("status", {}).get("S") != "PROCESSING" or after.get("status", {}).get("S") != "PENDING_REVIEW":
+                      continue
+                  video_id = after.get("videoId", {}).get("S", "")
+                  if not re.fullmatch(r"[A-Za-z0-9_-]{1,120}", video_id):
+                      continue
+                  title = after.get("title", {}).get("S", "A new video")
+                  title = " ".join(title.split())[:120]
+                  link = os.environ["REVIEW_URL"] + video_id
+                  response = sns.publish(
+                      TopicArn=os.environ["REVIEW_TOPIC"],
+                      Subject="Blue Current: video ready for review",
+                      Message=f"{title} is ready for review.\n\nReview video: {link}\n\nSign in with your administrator account to preview and decide."
+                  )
+                  print(json.dumps({"action":"review_notification_published","videoId":video_id,
+                                    "messageId":response["MessageId"]}))
+
+  ReviewNotificationEvents:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt VideosTable.StreamArn
+      FunctionName: !Ref ReviewNotifier
+      StartingPosition: TRIM_HORIZON
+      BatchSize: 1
+      MaximumRetryAttempts: 5
+      MaximumRecordAgeInSeconds: 3600
+      DestinationConfig:
+        OnFailure:
+          Destination: !GetAtt AutomationDeadLetterQueue.Arn
+      FilterCriteria:
+        Filters:
+          - Pattern: '{"dynamodb":{"OldImage":{"status":{"S":["PROCESSING"]}},"NewImage":{"status":{"S":["PENDING_REVIEW"]}}}}'
 
   AutomationDeadLetterQueue:
     Type: AWS::SQS::Queue
@@ -757,6 +867,9 @@ Outputs:
   VideosTableName:
     Description: DynamoDB table holding catalogue and processing state.
     Value: !Ref VideosTable
+  ReviewNotificationsTopicArn:
+    Description: Topic for confirmed administrator email subscriptions.
+    Value: !Ref ReviewNotifications
   UploadLocation:
     Description: S3 URI where new MP4 and MOV files trigger processing after EventBridge is enabled.
     Value: !Sub s3://${SourceBucketName}/incoming/

@@ -5,6 +5,10 @@ const uploadStates = {
   PUBLISHED:"Ready to watch", FAILED:"Processing failed", REJECTED:"Rejected"
 };
 
+function adminPageHash(hash = location.hash) {
+  return typeof hash === "string" && /^#admin(?:\/review\/[A-Za-z0-9_-]{1,120})?$/.test(hash) ? hash : "";
+}
+
 function discoveryValues(source) {
   return Object.fromEntries(Object.keys(discoveryLabels).map(name => [name, source[name] ?? ""]));
 }
@@ -37,7 +41,10 @@ function showContributorTools(user) {
   const form = document.querySelector("#upload-form");
   const note = document.querySelector("#upload-feedback");
   const hasRole = user?.profile?.["cognito:groups"]?.includes("Admins") === true;
-  const admin = hasRole && location.hash === "#admin";
+  const adminHash = adminPageHash();
+  const admin = hasRole && Boolean(adminHash);
+  const wasAdmin = document.body.classList.contains("admin-view");
+  let linkedVideo = admin ? adminHash.split("/")[2] : undefined;
   const current = () => panel.session === session;
   const session = Symbol();
   panel.session = session;
@@ -52,6 +59,7 @@ function showContributorTools(user) {
   document.querySelector(".owned-heading").textContent = admin ? "All videos" : "Your uploads";
   list.setAttribute("aria-label", admin ? "All videos" : "Your uploads");
   if (admin) panel.open = true;
+  else if (wasAdmin) panel.open = false;
   panel.hidden = !user;
   list.replaceChildren();
   note.textContent = "";
@@ -392,6 +400,18 @@ function showContributorTools(user) {
           updateFilter("managed-category", "Select a category", names.filter(name => name !== "Uncategorised"));
         }
         renderList();
+      }
+      if (linkedVideo) {
+        const videoId = linkedVideo;
+        linkedVideo = undefined;
+        const submission = cached.find(video => video.videoId === videoId);
+        if (submission) {
+          for (const id of ["admin-status","admin-owner","admin-category"]) document.getElementById(id).value = "";
+          document.querySelector("#admin-query").value = videoId;
+          renderList();
+        }
+        if (submission?.status === "PENDING_REVIEW") await openReview(submission);
+        else note.textContent = "This video is no longer awaiting review.";
       }
     } catch (e) { if (current()) note.textContent = e.message; }
     if (current() && version === refreshVersion && panel.open && !panel.hidden) panel.refreshTimer = setTimeout(refresh, 8000);
